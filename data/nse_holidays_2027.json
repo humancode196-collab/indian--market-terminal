@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "exchange": "NSE",
+  "status": "template",
+  "covered_years": [],
+  "holidays": [],
+  "muhurat_sessions": [],
+  "_template": {
+    "holiday": {
+      "date": "YYYY-MM-DD",
+      "name": "Republic Day",
+      "type": "trading_holiday"
+    },
+    "muhurat_session": {
+      "date": "YYYY-MM-DD",
+      "name": "Diwali Muhurat",
+      "continuous": {
+        "start": "HH:MM",
+        "end": "HH:MM"
+      },
+      "source": "NSE circular"
+    }
+  },
+  "_note": "Unverified template. Populate holidays and Muhurat sessions from official NSE circulars, set status to 'verified', and add 2027 to covered_years before enabling 2027. The loader must fail closed for any year absent from covered_years. Keys beginning with '_' are documentation only."
+}

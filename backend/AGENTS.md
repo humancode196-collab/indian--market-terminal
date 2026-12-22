@@ -3,4 +3,9 @@
 - Schema changes via Alembic only; run continuous aggregates in `autocommit_block()`.
 - `processor` updates snapshots + publishes atomically via `lua_snapshot.lua`; `XACK` only after Postgres `COMMIT`; flush on `SIGTERM`/`SIGINT`.
 - `api` is read-only for market data; broker tokens never leave `app/providers/`.
-- Angel One: bridge `SmartWebSocketV2` sync callbacks via `loop.call_soon_threadsafe`, paise ÷ 100 (`Decimal`), ms -> UTC, local `OpenAPIScripMaster.json` cache, `1–2 req/s` historical throttle.
+- Keep the `MarketDataProvider` boundary strict: provider adapters normalise tokens to canonical `EXCHANGE:SYMBOL` IDs; Upstox is the primary live adapter, Angel One the secondary/optional adapter.
+- Calendar must fail closed: `exchange-calendars` (`XBOM` proxy) covers only through `2026-12-31`; 2027+ requires a verified local `data/nse_holidays_<year>.json`, and local `sessions_nse.json` stays authoritative for pre-open/CAS/post-close/Muhurat. Raise an explicit coverage error for any missing year.
+- Never mix adjusted and unadjusted prices; splits/bonuses go in `corporate_actions`, official closed-day bars in `eod_prices`.
+- `backend/scripts/eod_sync/` runs off-hours only and is never imported by `ingestor`, `processor`, or `api`; it never writes `md:ticks`, `snap:*`, or `candles_1m`. Keep optional EOD/research/ML libraries out of core requirements.
+- Angel One: bridge `SmartWebSocketV2` sync callbacks via `loop.call_soon_threadsafe`, paise ÷ 100 (`Decimal`), ms -> UTC, local `OpenAPIScripMaster.json` cache, `<= 30 days/request` at ~`3 req/s` historical throttle, no deprecated `utcfromtimestamp()`.
+- Upstox: OAuth login expires daily at `03:30 IST`; respect `50 req/s`, `500/min`, `2,000/30 min`; chunk `1–15m` history to 1 month per request; tokens stay in `.env`/adapter only.
