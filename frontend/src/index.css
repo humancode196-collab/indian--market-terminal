@@ -1,0 +1,76 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-terminal-bg: #0a0a0a;
+  --color-terminal-border: #262626;
+  --color-terminal-accent: #ff9900;
+  --font-mono:
+    'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: #0a0a0a;
+  color: #e5e5e5;
+  font-family:
+    'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.dockview-theme-dark {
+  --dv-background-color: #0a0a0a;
+  --dv-group-view-background-color: #0a0a0a;
+  --dv-tabs-and-actions-container-background-color: #0d0d0d;
+  --dv-activegroup-visiblepanel-tab-background-color: #0a0a0a;
+  --dv-activegroup-hiddenpanel-tab-background-color: #141414;
+  --dv-inactivegroup-visiblepanel-tab-background-color: #0a0a0a;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: #141414;
+  --dv-activegroup-visiblepanel-tab-color: #ff9900;
+  --dv-activegroup-hiddenpanel-tab-color: #a3a3a3;
+  --dv-inactivegroup-visiblepanel-tab-color: #a3a3a3;
+  --dv-inactivegroup-hiddenpanel-tab-color: #737373;
+  --dv-tab-divider-color: #262626;
+  --dv-separator-border: #262626;
+  --dv-paneview-header-border-color: #262626;
+  --dv-paneview-active-outline-color: #ff9900;
+}
+
+@keyframes tick-up {
+  0% {
+    background-color: rgb(16 185 129 / 0.28);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes tick-down {
+  0% {
+    background-color: rgb(244 63 94 / 0.28);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.tick-up {
+  animation: tick-up 200ms ease-out;
+}
+
+.tick-down {
+  animation: tick-down 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tick-up,
+  .tick-down {
+    animation: none;
+  }
+}

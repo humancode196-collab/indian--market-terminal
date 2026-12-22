@@ -1,0 +1,195 @@
+// Auto-generates src/contracts/schema.d.ts and src/contracts/validators.ts
+// from src/contracts/schema.json. Never hand-edit generated files.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const contractsDir = resolve(here, '..', 'src', 'contracts')
+const schema = JSON.parse(readFileSync(resolve(contractsDir, 'schema.json'), 'utf8'))
+
+const DEFS = new Set(['Tick', 'Quote', 'Candle', 'CorporateAction', 'StatementPeriod', 'Fundamentals', 'ScreenerRow', 'Watchlist', 'WatchlistItem', 'WSEnvelope'])
+
+function refName(ref) {
+  const name = String(ref).split('/').pop()
+  if (!name || !DEFS.has(name)) {
+    throw new Error(`Unknown $ref: ${ref}`)
+  }
+  return name
+}
+
+function tsType(node) {
+  if (!node || typeof node !== 'object') {
+    throw new Error(`Invalid schema node: ${JSON.stringify(node)}`)
+  }
+  if (node.$ref) {
+    return refName(node.$ref)
+  }
+  if ('const' in node) {
+    return JSON.stringify(node.const)
+  }
+  if (node.enum) {
+    return node.enum.map((v) => JSON.stringify(v)).join(' | ')
+  }
+  if (node.anyOf) {
+    return node.anyOf.map((part) => tsType(part)).join(' | ')
+  }
+  switch (node.type) {
+    case 'string':
+      return 'string'
+    case 'integer':
+    case 'number':
+      return 'number'
+    case 'boolean':
+      return 'boolean'
+    case 'null':
+      return 'null'
+    case 'array':
+      return `Array<${tsType(node.items)}>`
+    case 'object': {
+      const required = new Set(node.required ?? [])
+      const props = Object.entries(node.properties ?? {}).map(([key, prop]) => {
+        const hasDefault = Object.hasOwn(prop, 'default')
+        const optional = !required.has(key) && !hasDefault ? '?' : ''
+        return `  ${key}${optional}: ${tsType(prop)}`
+      })
+      return `{\n${props.join('\n')}\n}`
+    }
+    default:
+      throw new Error(`Unsupported schema node: ${JSON.stringify(node)}`)
+  }
+}
+
+function zodType(node) {
+  if (node.$ref) {
+    return `${refName(node.$ref)}Schema`
+  }
+  if ('const' in node) {
+    return `z.literal(${JSON.stringify(node.const)})`
+  }
+  if (node.enum) {
+    const values = node.enum.map((v) => JSON.stringify(v))
+    return values.length === 1
+      ? `z.literal(${values[0]})`
+      : `z.enum([${values.join(', ')}])`
+  }
+  if (node.anyOf) {
+    let inner = node.anyOf.map((part) => zodType(part))
+    if (inner.length > 1) {
+      return `z.union([${inner.join(', ')}])`
+    }
+    return inner[0]
+  }
+  let base
+  switch (node.type) {
+    case 'string':
+      base = 'z.string()'
+      if (node.pattern) {
+        base += `.regex(new RegExp(${JSON.stringify(node.pattern)}))`
+      }
+      if (node.format === 'date-time') {
+        base += '.refine((value) => !Number.isNaN(Date.parse(value)), "invalid datetime")'
+      }
+      if (node.format === 'date') {
+        base += '.refine((value) => /^\\d{4}-\\d{2}-\\d{2}$/.test(value), "invalid date")'
+      }
+      break
+    case 'integer':
+      base = 'z.number().int()'
+      break
+    case 'number':
+      base = 'z.number()'
+      break
+    case 'boolean':
+      base = 'z.boolean()'
+      break
+    case 'null':
+      base = 'z.null()'
+      break
+    case 'array':
+      base = `z.array(${zodType(node.items)})`
+      break
+    case 'object': {
+      const required = new Set(node.required ?? [])
+      const lines = Object.entries(node.properties ?? {}).map(([key, prop]) => {
+        let expr = zodType(prop)
+        if (Object.hasOwn(prop, 'default')) {
+          expr += `.default(${JSON.stringify(prop.default)})`
+        } else if (!required.has(key)) {
+          expr += '.optional()'
+        }
+        return `  ${key}: ${expr}`
+      })
+      base = `z.object({\n${lines.join(',\n')}\n})`
+      break
+    }
+    default:
+      throw new Error(`Unsupported schema node: ${JSON.stringify(node)}`)
+  }
+  return base
+}
+
+function collectRefs(node, out = new Set()) {
+  if (!node || typeof node !== 'object') {
+    return out
+  }
+  if (typeof node.$ref === 'string') {
+    out.add(refName(node.$ref))
+    return out
+  }
+  for (const value of Object.values(node)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        collectRefs(item, out)
+      }
+    } else if (value && typeof value === 'object') {
+      collectRefs(value, out)
+    }
+  }
+  return out
+}
+
+const ordered = []
+const visiting = new Set()
+const done = new Set()
+function visit(name) {
+  if (done.has(name)) {
+    return
+  }
+  if (visiting.has(name)) {
+    throw new Error(`Cyclic schema reference at ${name}`)
+  }
+  visiting.add(name)
+  for (const ref of collectRefs(schema[name])) {
+    visit(ref)
+  }
+  visiting.delete(name)
+  done.add(name)
+  ordered.push(name)
+}
+for (const name of Object.keys(schema)) {
+  visit(name)
+}
+
+const dtsLines = [
+  '// AUTO-GENERATED by scripts/gen-contracts.mjs from schema.json. Do not edit.',
+  '',
+]
+const validatorLines = [
+  '// AUTO-GENERATED by scripts/gen-contracts.mjs from schema.json. Do not edit.',
+  "import { z } from 'zod'",
+  '',
+]
+
+for (const name of ordered) {
+  dtsLines.push(`export type ${name} = ${tsType(schema[name])}`)
+  dtsLines.push('')
+}
+for (const name of ordered) {
+  validatorLines.push(`export const ${name}Schema = ${zodType(schema[name])}`)
+  validatorLines.push('')
+}
+
+writeFileSync(resolve(contractsDir, 'schema.d.ts'), dtsLines.join('\n'), 'utf8')
+writeFileSync(resolve(contractsDir, 'validators.ts'), validatorLines.join('\n'), 'utf8')
+console.log(`Generated schema.d.ts and validators.ts for ${Object.keys(schema).length} contracts`)
