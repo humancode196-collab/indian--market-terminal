@@ -1,0 +1,22 @@
+source=NSE bhavcopy,date=2026-12-22
+exchange,symbol,name,isin,sector
+NSE,RELIANCE,Reliance Industries Ltd,INE002A01018,Energy
+NSE,TCS,Tata Consultancy Services Ltd,INE467B01029,IT
+NSE,HDFCBANK,HDFC Bank Ltd,INE040A01034,Financial Services
+NSE,INFY,Infosys Ltd,INE009A01021,IT
+NSE,ICICIBANK,ICICI Bank Ltd,INE090A01013,Financial Services
+NSE,HINDUNILVR,Hindustan Unilever Ltd,INE030A01027,FMCG
+NSE,ITC,ITC Ltd,INE154A01025,FMCG
+NSE,SBIN,State Bank of India,INE062A01012,Financial Services
+NSE,BHARTIARTL,Bharti Airtel Ltd,INE397D01024,Telecom
+NSE,BAJFINANCE,Bajaj Finance Ltd,INE296A01024,Financial Services
+NSE,M&M,Mahindra & Mahindra Ltd,INE101A01026,Automobile
+NSE,BAJAJ-AUTO,Bajaj Auto Ltd,INE917I01010,Automobile
+NSE,ASIANPAINT,Asian Paints Ltd,INE021A01026,Consumer Durables
+NSE,MARUTI,Maruti Suzuki India Ltd,INE585B01010,Automobile
+NSE,SUNPHARMA,Sun Pharmaceutical Industries Ltd,INE044A01036,Healthcare
+NSE,TITAN,Titan Company Ltd,INE280A01028,Consumer Durables
+NSE,NTPC,NTPC Ltd,INE733E01010,Power
+NSE,POWERGRID,Power Grid Corporation of India Ltd,INE752E01010,Power
+NSE,ONGC,Oil & Natural Gas Corporation Ltd,INE213A01029,Energy
+NSE,COALINDIA,Coal India Ltd,INE522F01014,Energy

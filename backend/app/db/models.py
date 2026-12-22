@@ -1,0 +1,131 @@
+import datetime as dt
+from decimal import Decimal
+
+import sqlalchemy as sa
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Instrument(Base):
+    __tablename__ = "instruments"
+    instrument_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    exchange: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    symbol: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    name: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    isin: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    sector: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    active: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+
+class ProviderInstrument(Base):
+    __tablename__ = "provider_instruments"
+    instrument_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    provider_token: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    source: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+
+class Watchlist(Base):
+    __tablename__ = "watchlists"
+    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+
+class WatchlistItem(Base):
+    __tablename__ = "watchlist_items"
+    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    watchlist_id: Mapped[int] = mapped_column(
+        sa.Integer, sa.ForeignKey("watchlists.id", ondelete="CASCADE")
+    )
+    instrument_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("instruments.instrument_id", ondelete="CASCADE")
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+
+class Candle1m(Base):
+    __tablename__ = "candles_1m"
+    instrument_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    time: Mapped[dt.datetime] = mapped_column(
+        sa.DateTime(timezone=True), primary_key=True
+    )
+    open: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), nullable=False)
+    high: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), nullable=False)
+    low: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), nullable=False)
+    close: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), nullable=False)
+    volume: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
+    )
+
+
+class EodPrice(Base):
+    __tablename__ = "eod_prices"
+    instrument_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    date: Mapped[dt.date] = mapped_column(sa.Date, primary_key=True)
+    open: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), nullable=False)
+    high: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), nullable=False)
+    low: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), nullable=False)
+    close: Mapped[Decimal] = mapped_column(sa.Numeric(18, 4), nullable=False)
+    volume: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
+    )
+    source: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    adjusted: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+
+
+class CorporateAction(Base):
+    __tablename__ = "corporate_actions"
+    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    instrument_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("instruments.instrument_id", ondelete="CASCADE")
+    )
+    ex_date: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
+    action_type: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    ratio: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
+
+
+class Fundamentals(Base):
+    __tablename__ = "fundamentals"
+    instrument_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    isin: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    sector: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    description: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    market_cap: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
+    pe_ttm: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
+    roe_ttm_pct: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(18, 4), nullable=True
+    )
+    week52_high: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(18, 4), nullable=True
+    )
+    week52_low: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(18, 4), nullable=True
+    )
+    source: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    as_of: Mapped[dt.datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )
+    synthetic: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
