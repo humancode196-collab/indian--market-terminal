@@ -1,0 +1,12 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": ["PROJECT_BLUEPRINT.md"],
+  "agents": {
+    "reviewer": {
+      "description": "Read-only auditor checking diffs against PROJECT_BLUEPRINT.md",
+      "mode": "subagent",
+      "system": "Audit git diff strictly against PROJECT_BLUEPRINT.md. Check file placement, import boundaries, pinned versions, v4 LWC APIs, unencoded instrument_id paths, and missing tests. Do not edit files.",
+      "permissions": [{ "action": "edit", "resource": "*", "effect": "deny" }]
+    }
+  }
+}

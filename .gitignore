@@ -1,0 +1,15 @@
+.env
+.env.local
+OpenAPIScripMaster.json
+*.frame-dump
+frame_dumps/
+docker/volumes/
+volumes/
+node_modules/
+__pycache__/
+*.pyc
+*.pyo
+.env
+.DS_Store
+.backups/
+*.log
