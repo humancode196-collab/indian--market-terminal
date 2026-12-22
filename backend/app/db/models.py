@@ -129,3 +129,89 @@ class Fundamentals(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now()
     )
+
+
+class IndexConstituents(Base):
+    __tablename__ = "index_constituents"
+    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    instrument_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("instruments.instrument_id", ondelete="CASCADE")
+    )
+    index_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    constituent_symbol: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    is_constituent: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
+    added_at: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    removed_at: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    snapshot_date: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
+
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "instrument_id", "index_name", "constituent_symbol", "snapshot_date"
+        ),
+    )
+
+
+class Announcements(Base):
+    __tablename__ = "announcements"
+    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    instrument_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("instruments.instrument_id", ondelete="CASCADE")
+    )
+    announcement_date: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
+    title: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    content_type: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    link: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    source: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    __table_args__ = (sa.Index("ix_announcements_instrument", "instrument_id"),)
+
+
+class Shareholding(Base):
+    __tablename__ = "shareholding"
+    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    instrument_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("instruments.instrument_id", ondelete="CASCADE")
+    )
+    quarter: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    promoted_holders: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    institutional_holders: Mapped[int | None] = mapped_column(
+        sa.Integer, nullable=True
+    )
+    public_holders: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    promoted_pct: Mapped[Decimal | None] = mapped_column(sa.Numeric(5, 2), nullable=True)
+    institutional_pct: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(5, 2), nullable=True
+    )
+    public_pct: Mapped[Decimal | None] = mapped_column(sa.Numeric(5, 2), nullable=True)
+    as_of: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
+
+    __table_args__ = (sa.UniqueConstraint("instrument_id", "quarter", "as_of"),)
+
+
+class StatementPeriods(Base):
+    __tablename__ = "statement_periods"
+    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    instrument_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("instruments.instrument_id", ondelete="CASCADE")
+    )
+    period_end: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
+    period_type: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    basis: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    audited: Mapped[bool | None] = mapped_column(sa.Boolean, nullable=True)
+    revenue: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
+    operating_profit: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(18, 4), nullable=True
+    )
+    net_profit: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
+    diluted_eps: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
+    total_equity: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
+    total_debt: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
+    as_of: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
+
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "instrument_id", "period_end", "period_type", "basis"
+        ),
+    )

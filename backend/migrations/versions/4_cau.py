@@ -6,7 +6,6 @@ Create Date: 2026-12-23
 """
 
 from alembic import op
-import sqlalchemy as sa
 
 revision = "4_cau"
 down_revision = "0003_eod_and_fundamentals"

@@ -14,7 +14,6 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 import exchange_calendars as xcals
-
 from pydantic import BaseModel
 
 DATA_DIR = Path(__file__).resolve().parents[3] / "data"

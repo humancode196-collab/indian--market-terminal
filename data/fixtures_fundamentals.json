@@ -1,0 +1,157 @@
+{
+  "synthetic": true,
+  "badge": "SAMPLE DATA",
+  "instruments": [
+    {
+      "instrument_id": "NSE:TCS",
+      "name": "Tata Consultancy Services Limited",
+      "isin": "INE467B01024",
+      "sector": "IT",
+      "description": "Tata Consultancy Services Ltd (TCS) is a leading global IT services, consulting and business solutions company headquartered in Mumbai, India.",
+      "market_cap": 1542345678901,
+      "pe_ttm": 28.45,
+      "roe_ttm_pct": 38.2,
+      "week52_high": 3895.0,
+      "week52_low": 3150.0,
+      "source": "nse_eod_sync",
+      "as_of": "2026-12-20T15:30:00+05:30",
+      "synthetic": true,
+      "periods": [
+        {
+          "period_end": "2026-09-30",
+          "period_type": "quarter",
+          "basis": "consolidated",
+          "audited": true,
+          "revenue": 58987654321,
+          "operating_profit": 15234567890,
+          "net_profit": 12456789012,
+          "diluted_eps": 8.45,
+          "total_equity": 98765432100,
+          "total_debt": 1234567890,
+          "as_of": "2026-10-15"
+        },
+        {
+          "period_end": "2026-06-30",
+          "period_type": "quarter",
+          "basis": "consolidated",
+          "audited": true,
+          "revenue": 56789012345,
+          "operating_profit": 14567890123,
+          "net_profit": 11876543210,
+          "diluted_eps": 8.12,
+          "total_equity": 95432109876,
+          "total_debt": 1123456789,
+          "as_of": "2026-07-15"
+        },
+        {
+          "period_end": "2026-03-31",
+          "period_type": "quarter",
+          "basis": "consolidated",
+          "audited": true,
+          "revenue": 54321098765,
+          "operating_profit": 13987654321,
+          "net_profit": 11234567890,
+          "diluted_eps": 7.80,
+          "total_equity": 92109876543,
+          "total_debt": 1012345678,
+          "as_of": "2026-04-15"
+        },
+        {
+          "period_end": "2025-12-31",
+          "period_type": "year",
+          "basis": "consolidated",
+          "audited": true,
+          "revenue": 221345678901,
+          "operating_profit": 56789012345,
+          "net_profit": 45678901234,
+          "diluted_eps": 32.12,
+          "total_equity": 89876543210,
+          "total_debt": 8987654321,
+          "as_of": "2026-01-15"
+        },
+        {
+          "period_end": "2025-09-30",
+          "period_type": "quarter",
+          "basis": "standalone",
+          "audited": false,
+          "revenue": 45678901234,
+          "operating_profit": 11234567890,
+          "net_profit": 9345678901,
+          "diluted_eps": 6.54,
+          "total_equity": 85432109876,
+          "total_debt": 789012345,
+          "as_of": "2025-10-15"
+        },
+        {
+          "period_end": "2025-06-30",
+          "period_type": "quarter",
+          "basis": "standalone",
+          "audited": false,
+          "revenue": 43210987654,
+          "operating_profit": 10678901234,
+          "net_profit": 8765432109,
+          "diluted_eps": 6.21,
+          "total_equity": 82109876543,
+          "total_debt": 678901234,
+          "as_of": "2025-07-15"
+        },
+        {
+          "period_end": "2025-03-31",
+          "period_type": "quarter",
+          "basis": "standalone",
+          "audited": false,
+          "revenue": 41234567890,
+          "operating_profit": 10123456789,
+          "net_profit": 8234567890,
+          "diluted_eps": 5.89,
+          "total_equity": 78901234567,
+          "total_debt": 567890123,
+          "as_of": "2025-04-15"
+        }
+      ]
+    },
+    {
+      "instrument_id": "NSE:INFY",
+      "name": "Infosys Limited",
+      "isin": "INE009A01031",
+      "sector": "IT",
+      "description": "Infosys Ltd is a global next-generation digital services and consulting company.",
+      "market_cap": 784321098765,
+      "pe_ttm": 24.15,
+      "roe_ttm_pct": 35.1,
+      "week52_high": 1850.0,
+      "week52_low": 1420.0,
+      "source": "nse_eod_sync",
+      "synthetic": true,
+      "badge": "SAMPLE DATA",
+      "periods": [
+        {
+          "period_end": "2026-09-30",
+          "period_type": "quarter",
+          "basis": "consolidated",
+          "audited": true,
+          "revenue": 38987654321,
+          "operating_profit": 10234567890,
+          "net_profit": 8456789012,
+          "diluted_eps": 7.25,
+          "total_equity": 56789012345,
+          "total_debt": 234567890,
+          "as_of": "2026-10-15"
+        },
+        {
+          "period_end": "2026-06-30",
+          "period_type": "quarter",
+          "basis": "consolidated",
+          "audited": true,
+          "revenue": 37890123456,
+          "operating_profit": 9876543210,
+          "net_profit": 8123456789,
+          "diluted_eps": 7.02,
+          "total_equity": 54321098765,
+          "total_debt": 212345678,
+          "as_of": "2026-07-15"
+        }
+      ]
+    }
+  ]
+}

@@ -49,6 +49,52 @@ const HistoryResponseSchema = z.object({
 
 const WatchlistListSchema = z.array(WatchlistSchema)
 
+const FundamentalsSchema = z.object({
+  instrument_id: z.string().regex(INSTRUMENT_ID_RE),
+  name: z.string(),
+  isin: z.string(),
+  sector: z.string().nullable(),
+  description: z.string().nullable(),
+  market_cap: z.union([z.number(), z.string(), z.null()]).nullable(),
+  pe_ttm: z.union([z.number(), z.string(), z.null()]).nullable(),
+  roe_ttm_pct: z.union([z.number(), z.string(), z.null()]).nullable(),
+  week52_high: z.union([z.number(), z.string(), z.null()]).nullable(),
+  week52_low: z.union([z.number(), z.string(), z.null()]).nullable(),
+  periods: z.array(z.object({
+    period_end: z.string(),
+    period_type: z.enum(["quarter", "year"]),
+    basis: z.enum(["consolidated", "standalone"]),
+    audited: z.boolean().nullable(),
+    revenue: z.union([z.number(), z.string(), z.null()]).nullable(),
+    operating_profit: z.union([z.number(), z.string(), z.null()]).nullable(),
+    net_profit: z.union([z.number(), z.string(), z.null()]).nullable(),
+    diluted_eps: z.union([z.number(), z.string(), z.null()]).nullable(),
+    total_equity: z.union([z.number(), z.string(), z.null()]).nullable(),
+    total_debt: z.union([z.number(), z.string(), z.null()]).nullable(),
+  })).optional(),
+  source: z.string(),
+  as_of: z.string().refine((value) => !Number.isNaN(Date.parse(value)), "invalid datetime"),
+  synthetic: z.boolean(),
+  _sample_data: z.boolean().optional(),
+})
+
+const ScreenerRowSchema = z.object({
+  instrument_id: z.string().regex(INSTRUMENT_ID_RE),
+  name: z.string(),
+  sector: z.string().nullable(),
+  market_cap: z.union([z.number(), z.string(), z.null()]).nullable(),
+  pe_ttm: z.union([z.number(), z.string(), z.null()]).nullable(),
+  roe_ttm_pct: z.union([z.number(), z.string(), z.null()]).nullable(),
+  week52_high: z.union([z.number(), z.string(), z.null()]).nullable(),
+  week52_low: z.union([z.number(), z.string(), z.null()]).nullable(),
+  ltp: z.union([z.number(), z.string(), z.null()]).nullable(),
+  change: z.union([z.number(), z.string(), z.null()]).nullable(),
+  change_pct: z.union([z.number(), z.string(), z.null()]).nullable(),
+  _sample_data: z.boolean().optional(),
+})
+
+const ScreenerResponseSchema = z.array(ScreenerRowSchema)
+
 const HealthLiveSchema = z.object({
   status: z.string(),
 })
@@ -58,6 +104,8 @@ export type InstrumentListResponse = z.infer<typeof InstrumentListSchema>
 export type HistoryResponse = z.infer<typeof HistoryResponseSchema>
 export type Watchlist = z.infer<typeof WatchlistSchema>
 export type WatchlistItem = z.infer<typeof WatchlistItemSchema>
+export type Fundamentals = z.infer<typeof FundamentalsSchema>
+export type ScreenerRow = z.infer<typeof ScreenerRowSchema>
 export type HealthLive = z.infer<typeof HealthLiveSchema>
 
 export interface HistoryQuery {
@@ -245,4 +293,25 @@ export async function removeWatchlistItem(
 
 export async function getHealthLive(): Promise<HealthLive> {
   return request('/api/v1/health/live', HealthLiveSchema)
+}
+
+export async function getFundamentals(instrumentId: string): Promise<Fundamentals> {
+  return request(`/api/v1/fundamentals/${encodeInstrumentId(instrumentId)}`, FundamentalsSchema)
+}
+
+export interface ScreenerQuery {
+  change_min?: number
+  change_max?: number
+  sector?: string
+  min_market_cap?: number
+}
+
+export async function getScreener(query: ScreenerQuery = {}): Promise<ScreenerRow[]> {
+  const search = buildQuery({
+    change_min: query.change_min,
+    change_max: query.change_max,
+    sector: query.sector,
+    min_market_cap: query.min_market_cap,
+  })
+  return request(`/api/v1/screener${search}`, ScreenerResponseSchema)
 }

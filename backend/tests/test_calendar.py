@@ -4,8 +4,7 @@ from datetime import date, datetime
 
 import pytest
 
-from app.core.calendar import calendar, CalendarCoverageError
-
+from app.core.calendar import CalendarCoverageError, calendar
 
 # --- Boundary tests ---
 

@@ -12,6 +12,7 @@
     "gen:contracts": "node scripts/gen-contracts.mjs"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.9",
     "@tanstack/react-virtual": "3.14.32",
     "dockview-react": "8.11.1",
     "lightweight-charts": "5.3.0",
