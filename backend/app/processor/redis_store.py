@@ -1,29 +1,41 @@
-"""Lua loader, snapshot reader, XACK batch coordinator."""
+"""Lua loader, pending reclaim, snapshot reader, XACK batch coordinator."""
 
 import json
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Any, NamedTuple, cast
 
 import redis.asyncio as aioredis
+from pydantic import ValidationError
 from redis.exceptions import NoScriptError
 
+from app.contracts.market import Tick
+from app.core.calendar import IST
 from app.core.settings import settings
-
-if TYPE_CHECKING:
-    from redis.asyncio import Redis  # noqa: F401
 
 logger = logging.getLogger("processor.redis_store")
 
 STREAM = "md:ticks"
 CONSUMER_GROUP = "processor"
 CONSUMER_NAME = "processor-1"
+BATCH_SIZE = 1000
+SNAPSHOT_RESULT_LEN = 3
+
+
+class ProcessedEntry(NamedTuple):
+    entry_id: str
+    instrument_id: str
+    tick: Tick
+    volume_delta: int
 
 
 class RedisStore:
     def __init__(self, redis_client: aioredis.Redis) -> None:
         self._r = redis_client
         self._lua_sha: str | None = None
+
+    async def close(self) -> None:
+        await self._r.aclose()
 
     async def load_lua(self) -> str:
         """Load and register the Lua script, return its SHA."""
@@ -46,103 +58,140 @@ class RedisStore:
                 raise
             logger.info("Consumer group %s already exists", CONSUMER_GROUP)
 
-    async def read_pending_and_new(
-        self, count: int = 1000
-    ) -> list[tuple[str, str, str]]:
-        """Read pending entries first (XAUTOCLAIM), then new entries (XREADGROUP >).
-
-        Returns list of (entry_id, instrument_id, tick_json).
-        """
-        # First, claim pending entries that have been idle > 5 seconds
-        claimed = await self._r.xautoclaim(
-            STREAM,
-            CONSUMER_GROUP,
-            CONSUMER_NAME,
-            min_idle_time=5000,
-            start_id="0",
-            count=count,
-        )
-        entries: list[tuple[str, dict[str, str]]] = claimed[1] if claimed else []
-
-        # Then read new entries
-        new_entries = await self._r.xreadgroup(
-            CONSUMER_GROUP, CONSUMER_NAME, {STREAM: ">"}, count=count, block=1000
-        )
-
-        all_entries: list[tuple[str, dict[str, str]]] = []
-        for _stream, stream_entries in (new_entries or []):  # type: ignore[misc]
-            all_entries.extend(stream_entries)  # type: ignore[arg-type]
-        all_entries.extend(entries)
-
-        result: list[tuple[str, str, str]] = []
-        for entry_id, fields in all_entries:
-            tick_json = fields.get("tick") or fields.get(b"tick")  # type: ignore[call-overload]
+    @staticmethod
+    def _raw_entries(response: Any) -> list[tuple[str, str]]:
+        """Convert Redis stream entries to (entry_id, tick_json) pairs."""
+        entries: list[tuple[str, str]] = []
+        for entry_id, fields in response or []:
+            tick_json = fields.get("tick") if isinstance(fields, dict) else None
             if isinstance(tick_json, bytes):
                 tick_json = tick_json.decode()
-            # Extract instrument_id from tick JSON for routing
-            tick_data = json.loads(tick_json or "{}")
-            instrument_id = tick_data.get("instrument_id")
-            if instrument_id:
-                result.append((entry_id, instrument_id, tick_json))
-        return result
+            if not isinstance(tick_json, str):
+                tick_json = ""
+            entries.append((str(entry_id), tick_json))
+        return entries
+
+    async def reclaim_pending(
+        self, count: int = BATCH_SIZE
+    ) -> list[tuple[str, str]]:
+        """Claim all pending entries for this consumer (startup replay)."""
+        entries: list[tuple[str, str]] = []
+        cursor = "0-0"
+        while True:
+            claimed: Any = await self._r.xautoclaim(
+                STREAM,
+                CONSUMER_GROUP,
+                CONSUMER_NAME,
+                min_idle_time=0,
+                start_id=cursor,
+                count=count,
+            )
+            if not claimed:
+                break
+            next_cursor = str(claimed[0])
+            entries.extend(self._raw_entries(claimed[1]))
+            if next_cursor in ("0-0", "0") or not claimed[1]:
+                break
+            cursor = next_cursor
+        return entries
+
+    async def read_new(self, count: int = BATCH_SIZE) -> list[tuple[str, str]]:
+        """Read new entries from the stream group (blocks up to 1s)."""
+        response: Any = await self._r.xreadgroup(
+            CONSUMER_GROUP, CONSUMER_NAME, {STREAM: ">"}, count=count, block=1000
+        )
+        all_entries: list[tuple[str, str]] = []
+        for _stream, stream_entries in response or []:
+            all_entries.extend(self._raw_entries(stream_entries))
+        return all_entries
 
     async def process_batch(
-        self, batch: list[tuple[str, str, str]]
-    ) -> tuple[dict[str, list[str]], list[str]]:
-        """Process a batch of entries through Lua script.
+        self, batch: list[tuple[str, str]]
+    ) -> list[ProcessedEntry]:
+        """Validate entries and run lua_snapshot.lua for each valid tick.
 
-        Returns (committed_by_instrument, ack_entry_ids)
+        Malformed poison-pill entries are logged and dropped (XACK) so a single
+        bad record cannot stall the processor forever.
         """
         if not batch:
-            return {}, []
+            return []
 
         sha = await self.load_lua()
-        committed: dict[str, list[str]] = {}
-        ack_ids: list[str] = []
+        processed: list[ProcessedEntry] = []
+        dropped: list[str] = []
 
-        for entry_id, instrument_id, tick_json in batch:
-            snap_key = f"snap:{instrument_id}"
-            channel = f"md:live:{instrument_id}"
+        for entry_id, tick_json in batch:
             try:
-                result = await self._r.evalsha(
-                    sha, 2, snap_key, channel, entry_id, tick_json
+                tick = Tick.model_validate_json(tick_json)
+            except (ValidationError, ValueError):
+                logger.warning("Dropping malformed tick entry %s", entry_id)
+                dropped.append(entry_id)
+                continue
+
+            trade_date = tick.exchange_ts.astimezone(IST).date().isoformat()
+            cum_volume = "" if tick.cum_volume is None else str(tick.cum_volume)
+            snap_key = f"snap:{tick.instrument_id}"
+            channel = f"md:live:{tick.instrument_id}"
+
+            try:
+                result: Any = await self._eval_snapshot(
+                    sha,
+                    snap_key,
+                    channel,
+                    entry_id,
+                    tick_json,
+                    trade_date,
+                    cum_volume,
                 )
-                status = int(result[0])
-                if status == 1:
-                    # Successfully processed
-                    committed.setdefault(instrument_id, []).append(entry_id)
-                    ack_ids.append(entry_id)
-                elif status == 0:
-                    # Duplicate - still ack to move forward
-                    ack_ids.append(entry_id)
             except NoScriptError:
-                # Script was flushed, reload and retry
                 self._lua_sha = None
                 sha = await self.load_lua()
-                result = await self._r.evalsha(
-                    sha, 2, snap_key, channel, entry_id, tick_json
+                result = await self._eval_snapshot(
+                    sha,
+                    snap_key,
+                    channel,
+                    entry_id,
+                    tick_json,
+                    trade_date,
+                    cum_volume,
                 )
-                status = int(result[0])
-                if status == 1:
-                    committed.setdefault(instrument_id, []).append(entry_id)
-                    ack_ids.append(entry_id)
-                elif status == 0:
-                    ack_ids.append(entry_id)
+            volume_delta = (
+                int(result[2]) if len(result) == SNAPSHOT_RESULT_LEN else 0
+            )
+            processed.append(
+                ProcessedEntry(entry_id, tick.instrument_id, tick, volume_delta)
+            )
 
-        return committed, ack_ids
+        if dropped:
+            await self._r.xack(STREAM, CONSUMER_GROUP, *dropped)
+        return processed
 
-    async def ack_entries(self, entry_ids: list[str]) -> None:
-        """Acknowledge processed entries."""
-        if entry_ids:
-            await self._r.xack(STREAM, CONSUMER_GROUP, *entry_ids)
+    async def _eval_snapshot(self, sha: str, *args: str) -> Any:
+        return await self._r.evalsha(sha, 2, *args)
 
-    async def get_snapshot(self, instrument_id: str) -> dict[str, str] | None:
-        """Read latest snapshot for an instrument."""
-        data = await self._r.hgetall(f"snap:{instrument_id}")
+    async def ack_entries(self, entries: list[tuple[str, str]]) -> None:
+        """XACK committed entry IDs and drop their replay delta fields."""
+        if not entries:
+            return
+        entry_ids = [entry_id for entry_id, _ in entries]
+        deltas_by_instrument: dict[str, list[str]] = {}
+        for entry_id, instrument_id in entries:
+            deltas_by_instrument.setdefault(instrument_id, []).append(
+                f"d:{entry_id}"
+            )
+        pipe = self._r.pipeline()
+        pipe.xack(STREAM, CONSUMER_GROUP, *entry_ids)
+        for instrument_id, fields in deltas_by_instrument.items():
+            pipe.hdel(f"snap:{instrument_id}", *fields)
+        await pipe.execute()
+
+    async def get_snapshot(self, instrument_id: str) -> dict[str, object] | None:
+        """Read latest snapshot quote for an instrument."""
+        data: Any = await self._r.hgetall(f"snap:{instrument_id}")
         if not data:
             return None
         quote_json = data.get("quote") or data.get(b"quote") or "{}"
-        return json.loads(quote_json)  # type: ignore[no-any-return]
+        return cast(dict[str, object], json.loads(quote_json))
 
     async def subscribe_live(self, instrument_ids: list[str]) -> aioredis.client.PubSub:
         """Subscribe to live quote channels. Returns pubsub object."""
