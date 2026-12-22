@@ -1,0 +1,7 @@
+# EOD sync off-hours only deps (never imported by ingestor/processor/api)
+# Primary NSE data source
+nse-india-api==1.0.9 \
+    --hash=sha256:TODO_COMPUTE_FROM_WHEEL
+# Optional supplementary
+jugaad-data==0.9.0 \
+    --hash=sha256:TODO_COMPUTE_FROM_WHEEL
