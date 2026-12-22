@@ -67,7 +67,7 @@ def upgrade() -> None:
                 'candles_5m',
                 start_offset => INTERVAL '7 days',
                 end_offset => INTERVAL '5 minutes',
-                schedule_interval => INTERVAL '1 minute',
+                schedule_interval => INTERVAL '1 minute'
             );
             """
         )
@@ -77,7 +77,7 @@ def upgrade() -> None:
                 'candles_15m',
                 start_offset => INTERVAL '7 days',
                 end_offset => INTERVAL '15 minutes',
-                schedule_interval => INTERVAL '5 minutes',
+                schedule_interval => INTERVAL '5 minutes'
             );
             """
         )
@@ -87,7 +87,7 @@ def upgrade() -> None:
                 'candles_1d',
                 start_offset => INTERVAL '14 days',
                 end_offset => INTERVAL '1 day',
-                schedule_interval => INTERVAL '1 hour',
+                schedule_interval => INTERVAL '1 hour'
             );
             """
         )
