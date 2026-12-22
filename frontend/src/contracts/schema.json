@@ -1,0 +1,1250 @@
+{
+  "Tick": {
+    "properties": {
+      "instrument_id": {
+        "pattern": "^(NSE|BSE):[A-Z0-9&-]+$",
+        "title": "Instrument Id",
+        "type": "string"
+      },
+      "ltp": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "title": "Ltp"
+      },
+      "prev_close": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Prev Close"
+      },
+      "cum_volume": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cum Volume"
+      },
+      "exchange_ts": {
+        "format": "date-time",
+        "title": "Exchange Ts",
+        "type": "string"
+      },
+      "received_ts": {
+        "format": "date-time",
+        "title": "Received Ts",
+        "type": "string"
+      }
+    },
+    "required": [
+      "instrument_id",
+      "ltp",
+      "exchange_ts",
+      "received_ts"
+    ],
+    "title": "Tick",
+    "type": "object"
+  },
+  "Quote": {
+    "properties": {
+      "instrument_id": {
+        "pattern": "^(NSE|BSE):[A-Z0-9&-]+$",
+        "title": "Instrument Id",
+        "type": "string"
+      },
+      "ltp": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "title": "Ltp"
+      },
+      "prev_close": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Prev Close"
+      },
+      "cum_volume": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cum Volume"
+      },
+      "exchange_ts": {
+        "format": "date-time",
+        "title": "Exchange Ts",
+        "type": "string"
+      },
+      "received_ts": {
+        "format": "date-time",
+        "title": "Received Ts",
+        "type": "string"
+      },
+      "seq": {
+        "title": "Seq",
+        "type": "integer"
+      },
+      "change": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Change"
+      },
+      "change_pct": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Change Pct"
+      },
+      "day_open": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Day Open"
+      },
+      "day_high": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Day High"
+      },
+      "day_low": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Day Low"
+      }
+    },
+    "required": [
+      "instrument_id",
+      "ltp",
+      "exchange_ts",
+      "received_ts",
+      "seq"
+    ],
+    "title": "Quote",
+    "type": "object"
+  },
+  "Candle": {
+    "properties": {
+      "instrument_id": {
+        "pattern": "^(NSE|BSE):[A-Z0-9&-]+$",
+        "title": "Instrument Id",
+        "type": "string"
+      },
+      "time": {
+        "format": "date-time",
+        "title": "Time",
+        "type": "string"
+      },
+      "open": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "title": "Open"
+      },
+      "high": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "title": "High"
+      },
+      "low": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "title": "Low"
+      },
+      "close": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "title": "Close"
+      },
+      "volume": {
+        "default": 0,
+        "title": "Volume",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "instrument_id",
+      "time",
+      "open",
+      "high",
+      "low",
+      "close"
+    ],
+    "title": "Candle",
+    "type": "object"
+  },
+  "CorporateAction": {
+    "properties": {
+      "instrument_id": {
+        "pattern": "^(NSE|BSE):[A-Z0-9&-]+$",
+        "title": "Instrument Id",
+        "type": "string"
+      },
+      "ex_date": {
+        "format": "date-time",
+        "title": "Ex Date",
+        "type": "string"
+      },
+      "action_type": {
+        "enum": [
+          "split",
+          "bonus",
+          "dividend"
+        ],
+        "title": "Action Type",
+        "type": "string"
+      },
+      "ratio": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Ratio"
+      }
+    },
+    "required": [
+      "instrument_id",
+      "ex_date",
+      "action_type"
+    ],
+    "title": "CorporateAction",
+    "type": "object"
+  },
+  "StatementPeriod": {
+    "properties": {
+      "period_end": {
+        "format": "date",
+        "title": "Period End",
+        "type": "string"
+      },
+      "period_type": {
+        "enum": [
+          "quarter",
+          "year"
+        ],
+        "title": "Period Type",
+        "type": "string"
+      },
+      "basis": {
+        "enum": [
+          "consolidated",
+          "standalone"
+        ],
+        "title": "Basis",
+        "type": "string"
+      },
+      "audited": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Audited"
+      },
+      "revenue": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Revenue"
+      },
+      "operating_profit": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Operating Profit"
+      },
+      "net_profit": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Net Profit"
+      },
+      "diluted_eps": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Diluted Eps"
+      },
+      "total_equity": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Total Equity"
+      },
+      "total_debt": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Total Debt"
+      }
+    },
+    "required": [
+      "period_end",
+      "period_type",
+      "basis"
+    ],
+    "title": "StatementPeriod",
+    "type": "object"
+  },
+  "Fundamentals": {
+    "$defs": {
+      "StatementPeriod": {
+        "properties": {
+          "period_end": {
+            "format": "date",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_type": {
+            "enum": [
+              "quarter",
+              "year"
+            ],
+            "title": "Period Type",
+            "type": "string"
+          },
+          "basis": {
+            "enum": [
+              "consolidated",
+              "standalone"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "audited": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Audited"
+          },
+          "revenue": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Revenue"
+          },
+          "operating_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Operating Profit"
+          },
+          "net_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Net Profit"
+          },
+          "diluted_eps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Diluted Eps"
+          },
+          "total_equity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total Equity"
+          },
+          "total_debt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total Debt"
+          }
+        },
+        "required": [
+          "period_end",
+          "period_type",
+          "basis"
+        ],
+        "title": "StatementPeriod",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "instrument_id": {
+        "pattern": "^(NSE|BSE):[A-Z0-9&-]+$",
+        "title": "Instrument Id",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "isin": {
+        "title": "Isin",
+        "type": "string"
+      },
+      "sector": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Sector"
+      },
+      "description": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Description"
+      },
+      "market_cap": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Market Cap"
+      },
+      "pe_ttm": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Pe Ttm"
+      },
+      "roe_ttm_pct": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Roe Ttm Pct"
+      },
+      "week52_high": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Week52 High"
+      },
+      "week52_low": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Week52 Low"
+      },
+      "periods": {
+        "items": {
+          "$ref": "#/$defs/StatementPeriod"
+        },
+        "title": "Periods",
+        "type": "array"
+      },
+      "source": {
+        "title": "Source",
+        "type": "string"
+      },
+      "as_of": {
+        "format": "date-time",
+        "title": "As Of",
+        "type": "string"
+      },
+      "synthetic": {
+        "default": false,
+        "title": "Synthetic",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "instrument_id",
+      "name",
+      "isin",
+      "source",
+      "as_of"
+    ],
+    "title": "Fundamentals",
+    "type": "object"
+  },
+  "ScreenerRow": {
+    "properties": {
+      "instrument_id": {
+        "pattern": "^(NSE|BSE):[A-Z0-9&-]+$",
+        "title": "Instrument Id",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "sector": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Sector"
+      },
+      "market_cap": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Market Cap"
+      },
+      "pe_ttm": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Pe Ttm"
+      },
+      "roe_ttm_pct": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Roe Ttm Pct"
+      },
+      "week52_high": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Week52 High"
+      },
+      "week52_low": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Week52 Low"
+      },
+      "ltp": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Ltp"
+      },
+      "change": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Change"
+      },
+      "change_pct": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Change Pct"
+      }
+    },
+    "required": [
+      "instrument_id",
+      "name"
+    ],
+    "title": "ScreenerRow",
+    "type": "object"
+  },
+  "Watchlist": {
+    "$defs": {
+      "WatchlistItem": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "watchlist_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Watchlist Id"
+          },
+          "instrument_id": {
+            "pattern": "^(NSE|BSE):[A-Z0-9&-]+$",
+            "title": "Instrument Id",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At"
+          }
+        },
+        "required": [
+          "instrument_id"
+        ],
+        "title": "WatchlistItem",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Id"
+      },
+      "name": {
+        "maxLength": 100,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/$defs/WatchlistItem"
+        },
+        "title": "Items",
+        "type": "array"
+      },
+      "created_at": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Created At"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "title": "Watchlist",
+    "type": "object"
+  },
+  "WatchlistItem": {
+    "properties": {
+      "id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Id"
+      },
+      "watchlist_id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Watchlist Id"
+      },
+      "instrument_id": {
+        "pattern": "^(NSE|BSE):[A-Z0-9&-]+$",
+        "title": "Instrument Id",
+        "type": "string"
+      },
+      "created_at": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Created At"
+      }
+    },
+    "required": [
+      "instrument_id"
+    ],
+    "title": "WatchlistItem",
+    "type": "object"
+  },
+  "WSEnvelope": {
+    "$defs": {
+      "Quote": {
+        "properties": {
+          "instrument_id": {
+            "pattern": "^(NSE|BSE):[A-Z0-9&-]+$",
+            "title": "Instrument Id",
+            "type": "string"
+          },
+          "ltp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Ltp"
+          },
+          "prev_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Prev Close"
+          },
+          "cum_volume": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cum Volume"
+          },
+          "exchange_ts": {
+            "format": "date-time",
+            "title": "Exchange Ts",
+            "type": "string"
+          },
+          "received_ts": {
+            "format": "date-time",
+            "title": "Received Ts",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Change"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Change Pct"
+          },
+          "day_open": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Day Open"
+          },
+          "day_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Day High"
+          },
+          "day_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Day Low"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ltp",
+          "exchange_ts",
+          "received_ts",
+          "seq"
+        ],
+        "title": "Quote",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "v": {
+        "const": 1,
+        "default": 1,
+        "title": "V",
+        "type": "integer"
+      },
+      "type": {
+        "enum": [
+          "subscribe",
+          "subscribed",
+          "snapshot",
+          "quote",
+          "heartbeat",
+          "error"
+        ],
+        "title": "Type",
+        "type": "string"
+      },
+      "instrument_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Instrument Id"
+      },
+      "payload": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Quote"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "ts": {
+        "format": "date-time",
+        "title": "Ts",
+        "type": "string"
+      }
+    },
+    "required": [
+      "type"
+    ],
+    "title": "WSEnvelope",
+    "type": "object"
+  }
+}

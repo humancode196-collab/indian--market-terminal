@@ -1,0 +1,37 @@
+{
+  "sessions": [
+    {
+      "valid_from": "2026-01-01",
+      "valid_to": "2026-08-02",
+      "name": "pre-aug-2026",
+      "timezone": "Asia/Kolkata",
+      "continuous": {"start": "09:15", "end": "15:30"},
+      "pre_open": null,
+      "cas": null,
+      "post_close": null,
+      "notes": "Continuous 09:15–15:30 IST before CAS launch."
+    },
+    {
+      "valid_from": "2026-08-03",
+      "valid_to": "2026-12-06",
+      "name": "cas-launch",
+      "timezone": "Asia/Kolkata",
+      "continuous": {"start": "09:15", "end": "15:15"},
+      "pre_open": null,
+      "cas": {"start": "15:15", "end": "15:35"},
+      "post_close": null,
+      "notes": "CAS stocks halted continuous at 15:15, auction 15:15–15:35."
+    },
+    {
+      "valid_from": "2026-12-07",
+      "valid_to": null,
+      "name": "post-7-dec-2026",
+      "timezone": "Asia/Kolkata",
+      "continuous": {"start": "09:15", "end": "15:30"},
+      "pre_open": {"start": "09:00", "end": "09:15"},
+      "cas": {"start": "15:30", "end": "15:40"},
+      "post_close": {"start": "15:50", "end": "16:00"},
+      "notes": "Pre-open 09:00–09:15, continuous 09:15–15:30, CAS 15:30–15:40, post-close 15:50–16:00."
+    }
+  ]
+}
