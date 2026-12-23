@@ -93,9 +93,7 @@ def run_eod_prices(*, force: bool = False) -> dict:
         {
             "type": "eod_prices",
             "checksum": checksum,
-            "timestamp": subprocess.check_output(
-                ["python3", "-c", "import datetime; print(datetime.datetime.utcnow().isoformat())"]
-            ).decode().strip(),
+            "timestamp": datetime.utcnow().isoformat(),
         }
     )
     _ledger_set(ledger)
@@ -129,9 +127,7 @@ def run_corporate_actions(*, force: bool = False) -> dict:
         {
             "type": "corporate_actions",
             "checksum": checksum,
-            "timestamp": subprocess.check_output(
-                ["python3", "-c", "import datetime; print(datetime.datetime.utcnow().isoformat())"]
-            ).decode().strip(),
+            "timestamp": datetime.utcnow().isoformat(),
         }
     )
     _ledger_set(ledger)
@@ -142,25 +138,6 @@ def run_corporate_actions(*, force: bool = False) -> dict:
         "type": "corporate_actions",
         "ledger_entries": len(ledger["runs"]),
     }
-
-
-def verify_ledger() -> dict:
-    """Verify the integrity of the run ledger.
-
-    Returns dict with verification status.
-    """
-    ledger = _ledger_get()
-    checksum = _compute_checksum()
-
-    # Verify each run's checksum matches what was recorded
-    for run_entry in ledger.get("runs", []):
-        if run_entry.get("checksum") != checksum:
-            return {
-                "verified": False,
-                "error": f"Checksum mismatch in run: {run_entry}",
-            }
-
-    return {"verified": True, "runs": len(ledger.get("runs", []))}
 
 
 def run_fundamentals(*, force: bool = False) -> dict:
@@ -178,7 +155,7 @@ def run_fundamentals(*, force: bool = False) -> dict:
     if not force and not _is_idempotent(checksum):
         pass  # new run detected
 
-    # ... (actual sync logic would use nse-india-api / juggad-data)
+    # ... (actual sync logic would use nse-india-api / jugaad-data)
     # The real implementation would fetch:
     #   - Quarterly results -> statement_periods table
     #   - Shareholding patterns -> shareholding table
@@ -204,117 +181,20 @@ def run_fundamentals(*, force: bool = False) -> dict:
     }
 
 
-def run_index_constituents(*, force: bool = False) -> dict:
-    """Run the index constituents sync job.
+def verify_ledger() -> dict:
+    """Verify the integrity of the run ledger.
 
-    Fetches point-in-time index constituent snapshots (NIFTY 50, BANK NIFTY, etc.)
-    to avoid survivorship bias. Populates index_constituents table.
-
-    Idempotent: uses checksum ledger.
-    Never writes md:ticks, snap:*, or candles_1m.
-
-    Returns a dict with status and ledger info.
+    Returns dict with verification status.
     """
-    checksum = _compute_checksum()
-    if not force and not _is_idempotent(checksum):
-        pass  # new run detected
-
-    # ... (actual sync logic would use nse bhavcopy / indice data)
-    # The real implementation would fetch point-in-time constituent lists
-    # for indices like NIFTY 50, BANK NIFTY at specific dates,
-    # and upsert into index_constituents table.
-
-    # Record the run
     ledger = _ledger_get()
-    ledger["runs"].append(
-        {
-            "type": "index_constituents",
-            "checksum": checksum,
-            "timestamp": datetime.utcnow().isoformat(),
-        }
-    )
-    _ledger_set(ledger)
-    _run_checksum_set(checksum)
-
-    return {
-        "status": "completed",
-        "type": "index_constituents",
-        "ledger_entries": len(ledger["runs"]),
-    }
-
-
-def run_delivery(*, force: bool = False) -> dict:
-    """Run the delivery data sync job.
-
-    Fetches delivery volume/percentage data from NSE EOD and populates
-    delivery_qty/delivery_percent columns in eod_prices table.
-
-    Idempotent: uses checksum ledger.
-    Never writes md:ticks, snap:*, or candles_1m.
-
-    Returns a dict with status and ledger info.
-    """
     checksum = _compute_checksum()
-    if not force and not _is_idempotent(checksum):
-        pass  # new run detected
 
-    # ... (actual sync logic would use nse-indiaapi bhavcopy delivery data)
-    # The real implementation would fetch delivery quantities from
-    # NSE EOD bhavcopy and update eod_prices.delivery_qty and
-    # eod_prices.delivery_percent.
+    # Verify each run's checksum matches what was recorded
+    for run_entry in ledger.get("runs", []):
+        if run_entry.get("checksum") != checksum:
+            return {
+                "verified": False,
+                "error": f"Checksum mismatch in run: {run_entry}",
+            }
 
-    # Record the run
-    ledger = _ledger_get()
-    ledger["runs"].append(
-        {
-            "type": "delivery",
-            "checksum": checksum,
-            "timestamp": datetime.utcnow().isoformat(),
-        }
-    )
-    _ledger_set(ledger)
-    _run_checksum_set(checksum)
-
-    return {
-        "status": "completed",
-        "type": "delivery",
-        "ledger_entries": len(ledger["runs"]),
-    }
-
-
-def run_announcements(*, force: bool = False) -> dict:
-    """Run the announcements sync job.
-
-    Fetches corporate announcements from NSE and populates announcements table.
-
-    Idempotent: uses checksum ledger.
-    Never writes md:ticks, snap:*, or candles_1m.
-
-    Returns a dict with status and ledger info.
-    """
-    checksum = _compute_checksum()
-    if not force and not _is_idempotent(checksum):
-        pass  # new run detected
-
-    # ... (actual sync logic would use nse-india-api announcements data)
-    # The real implementation would fetch NSE announcements
-    # (board meetings, dividends, splits, etc.) and upsert into
-    # announcements table.
-
-    # Record the run
-    ledger = _ledger_get()
-    ledger["runs"].append(
-        {
-            "type": "announcements",
-            "checksum": checksum,
-            "timestamp": datetime.utcnow().isoformat(),
-        }
-    )
-    _ledger_set(ledger)
-    _run_checksum_set(checksum)
-
-    return {
-        "status": "completed",
-        "type": "announcements",
-        "ledger_entries": len(ledger["runs"]),
-    }
+    return {"verified": True, "runs": len(ledger.get("runs", []))}

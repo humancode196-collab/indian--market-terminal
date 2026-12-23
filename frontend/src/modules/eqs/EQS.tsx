@@ -13,7 +13,7 @@ import type { ScreenerRow } from "../../contracts/schema"
 
 // import { getScreener } from "../../data/rest" // available for future use
 
-import { SAMPLE_DATA_Badge } from "../gp/SAMPLE_DATA_Badge"
+import { SAMPLE_DATA_Badge } from "../../components/SAMPLE_DATA_Badge"
 
 // ---------------------------------------------------------------------------
 // Style constants (using React.CSSProperties for proper typing)

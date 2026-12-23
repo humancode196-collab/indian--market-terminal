@@ -55,12 +55,12 @@ async def fundamentals(
                     "period_type": p.period_type,
                     "basis": p.basis,
                     "audited": p.audited,
-                    "revenue": float(p.revenue) if p.revenue else None,
-                    "operating_profit": float(p.operating_profit) if p.operating_profit else None,
-                    "net_profit": float(p.net_profit) if p.net_profit else None,
-                    "diluted_eps": float(p.diluted_eps) if p.diluted_eps else None,
-                    "total_equity": float(p.total_equity) if p.total_equity else None,
-                    "total_debt": float(p.total_debt) if p.total_debt else None,
+                    "revenue": str(p.revenue) if p.revenue else None,
+                    "operating_profit": str(p.operating_profit) if p.operating_profit else None,
+                    "net_profit": str(p.net_profit) if p.net_profit else None,
+                    "diluted_eps": str(p.diluted_eps) if p.diluted_eps else None,
+                    "total_equity": str(p.total_equity) if p.total_equity else None,
+                    "total_debt": str(p.total_debt) if p.total_debt else None,
                 }
                 for p in periods
             ],

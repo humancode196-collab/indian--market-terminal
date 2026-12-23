@@ -35,11 +35,11 @@ async def get_fundamentals(instrument_id: str) -> dict | None:
             "isin": row.isin,
             "sector": row.sector,
             "description": row.description,
-            "market_cap": float(row.market_cap) if row.market_cap else None,
-            "pe_ttm": float(row.pe_ttm) if row.pe_ttm else None,
-            "roe_ttm_pct": float(row.roe_ttm_pct) if row.roe_ttm_pct else None,
-            "week52_high": float(row.week52_high) if row.week52_high else None,
-            "week52_low": float(row.week52_low) if row.week52_low else None,
+            "market_cap": str(row.market_cap) if row.market_cap else None,
+            "pe_ttm": str(row.pe_ttm) if row.pe_ttm else None,
+            "roe_ttm_pct": str(row.roe_ttm_pct) if row.roe_ttm_pct else None,
+            "week52_high": str(row.week52_high) if row.week52_high else None,
+            "week52_low": str(row.week52_low) if row.week52_low else None,
             "source": row.source,
             "as_of": row.as_of,
             "synthetic": row.synthetic,
@@ -65,14 +65,6 @@ async def get_statement_periods(
                 "period_type": r.period_type,
                 "basis": r.basis,
                 "audited": r.audited,
-                "revenue": float(r.revenue) if r.revenue else None,
-                "operating_profit": float(r.operating_profit) if r.operating_profit else None,
-                "net_profit": float(r.net_profit) if r.net_profit else None,
-                "diluted_eps": float(r.diluted_eps) if r.diluted_eps else None,
-                "total_equity": float(r.total_equity) if r.total_equity else None,
-                "total_debt": float(r.total_debt) if r.total_debt else None,
-                "as_of": r.as_of.isoformat() if hasattr(r.as_of, "isoformat") else str(r.as_of),
-            }
             for r in rows
         ]
 
@@ -95,9 +87,9 @@ async def get_shareholding(
                 "promoted_holders": r.promoted_holders,
                 "institutional_holders": r.institutional_holders,
                 "public_holders": r.public_holders,
-                "promoted_pct": float(r.promoted_pct) if r.promoted_pct else None,
-                "institutional_pct": float(r.institutional_pct) if r.institutional_pct else None,
-                "public_pct": float(r.public_pct) if r.public_pct else None,
+                "promoted_pct": str(r.promoted_pct) if r.promoted_pct else None,
+                "institutional_pct": str(r.institutional_pct) if r.institutional_pct else None,
+                "public_pct": str(r.public_pct) if r.public_pct else None,
                 "as_of": r.as_of.isoformat() if hasattr(r.as_of, "isoformat") else str(r.as_of),
             }
             for r in rows
