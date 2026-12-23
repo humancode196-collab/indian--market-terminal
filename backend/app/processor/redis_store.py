@@ -203,7 +203,7 @@ class RedisStore:
 
 async def create_redis_store() -> RedisStore:
     """Factory to create and initialize RedisStore."""
-    r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+    r = aioredis.from_url(settings.resolved_redis_url, decode_responses=True)
     store = RedisStore(r)
     await store.ensure_consumer_group()
     return store

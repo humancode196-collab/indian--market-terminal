@@ -65,6 +65,20 @@ async def get_statement_periods(
                 "period_type": r.period_type,
                 "basis": r.basis,
                 "audited": r.audited,
+                "revenue": str(r.revenue) if r.revenue is not None else None,
+                "operating_profit": (
+                    str(r.operating_profit) if r.operating_profit is not None else None
+                ),
+                "net_profit": str(r.net_profit) if r.net_profit is not None else None,
+                "diluted_eps": (
+                    str(r.diluted_eps) if r.diluted_eps is not None else None
+                ),
+                "total_equity": (
+                    str(r.total_equity) if r.total_equity is not None else None
+                ),
+                "total_debt": str(r.total_debt) if r.total_debt is not None else None,
+                "as_of": r.as_of.isoformat() if hasattr(r.as_of, "isoformat") else str(r.as_of),
+            }
             for r in rows
         ]
 

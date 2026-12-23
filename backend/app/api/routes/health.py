@@ -30,7 +30,7 @@ async def ready() -> dict[str, Any]:
         logger.warning("Readiness check failed for db: %s", type(exc).__name__)
 
     try:
-        r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        r = aioredis.from_url(settings.resolved_redis_url, decode_responses=True)
         await r.ping()
         await r.close()
         checks["redis"] = "ok"

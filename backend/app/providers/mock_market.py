@@ -64,3 +64,7 @@ class MockTickProvider(MarketDataProvider):
         return calendar.is_trading_day(now.date()) and calendar.is_continuous_session(
             now
         )
+
+    def provider_instruments(self) -> dict[str, str]:
+        """Mock tokens are the canonical instrument IDs themselves."""
+        return {symbol: symbol for symbol in self.SYMBOLS}

@@ -104,7 +104,7 @@ class WSHub:
         queue_maxsize: int = CLIENT_QUEUE_MAXSIZE,
     ) -> None:
         self._injected_redis = redis_client
-        self._redis_url = redis_url or settings.REDIS_URL
+        self._redis_url = redis_url or settings.resolved_redis_url
         self._redis: aioredis.Redis | None = None
         self._pubsub: PubSubLike | None = None
         self._listener_task: asyncio.Task[None] | None = None

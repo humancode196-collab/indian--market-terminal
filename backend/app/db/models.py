@@ -27,11 +27,19 @@ class Instrument(Base):
 
 class ProviderInstrument(Base):
     __tablename__ = "provider_instruments"
+    source: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     instrument_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     provider_token: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    source: Mapped[str] = mapped_column(sa.Text, nullable=False)
     updated_at: Mapped[dt.datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "source",
+            "provider_token",
+            name="uq_provider_instruments_source_token",
+        ),
     )
 
 

@@ -152,6 +152,9 @@ class Processor:
 
 
 async def main() -> None:
+    from app.core.settings import settings
+
+    settings.validate_mode_isolation()
     processor = Processor()
 
     loop = asyncio.get_running_loop()
