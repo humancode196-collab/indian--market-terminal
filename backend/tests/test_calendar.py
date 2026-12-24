@@ -1,10 +1,11 @@
 """Tests for the IST market calendar (Milestone 6)."""
 
+import json
 from datetime import date, datetime
 
 import pytest
 
-from app.core.calendar import CalendarCoverageError, calendar
+from app.core.calendar import CalendarCoverageError, MarketCalendar, calendar
 
 # --- Boundary tests ---
 
@@ -15,15 +16,15 @@ def test_2026_12_31_boundary():
 
 
 def test_2027_01_01_first_local_year():
-    """2027-01-01 requires a local nse_holidays_2027.json file."""
+    """2027-01-01 is a Friday covered by the verified local holiday file."""
     assert calendar.is_trading_day_safe(date(2027, 1, 1))
 
 
 def test_2027_muhurat():
-    """2027 Muhurat session date should be recognised."""
-    # Diwali Muhurat 2027: November 12, 2027 (assuming standard date)
-    # This test verifies 2027 is covered and the day is loadable.
-    assert calendar.is_within_coverage(date(2027, 11, 12))
+    """2027 Diwali Laxmi Pujan is a holiday; Muhurat timings are not loaded."""
+    assert calendar.is_within_coverage(date(2027, 10, 29))
+    assert calendar.is_trading_day_safe(date(2027, 10, 29)) is False
+    assert calendar.holiday_name(date(2027, 10, 29)) == "Diwali Laxmi Pujan"
 
 
 def test_2028_fail_closed():
@@ -51,10 +52,57 @@ def test_2026_known_holidays():
 
 
 def test_2027_holiday():
-    """2027 holiday from local file is recognised."""
-    # Since nse_holidays_2027.json is a template with no holidays,
-    # this test verifies 2027 is covered and the day is loadable.
-    assert calendar.is_within_coverage(date(2027, 1, 1))
+    """2027 holidays from verified NSE circular 179/2026 are recognised."""
+    trading_holidays = {
+        date(2027, 1, 26): "Republic Day",
+        date(2027, 3, 10): "Id-Ul-Fitr (Ramadan Eid)",
+        date(2027, 3, 22): "Holi",
+        date(2027, 3, 26): "Good Friday",
+        date(2027, 4, 14): "Dr. Baba Saheb Ambedkar Jayanti",
+        date(2027, 4, 15): "Shri Ram Navami",
+        date(2027, 4, 19): "Shri Mahavir Jayanti",
+        date(2027, 5, 17): "Bakri Id",
+        date(2027, 6, 16): "Muharram",
+        date(2027, 10, 29): "Diwali Laxmi Pujan",
+    }
+    for holiday_date, name in trading_holidays.items():
+        assert calendar.is_trading_day_safe(holiday_date) is False
+        assert calendar.is_holiday_safe(holiday_date) is True
+        assert calendar.holiday_name(holiday_date) == name
+    assert calendar.is_trading_day_safe(date(2027, 1, 4)) is True
+
+
+def test_template_local_file_fails_closed(monkeypatch, tmp_path):
+    """A template/uncovered local file must not enable calendar coverage."""
+    from app.core import calendar as calendar_module
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "sessions_nse.json").write_text(
+        '{"sessions": []}', encoding="utf-8"
+    )
+    (data_dir / "nse_holidays_2028.json").write_text(
+        json.dumps(
+            {
+                "status": "template",
+                "covered_years": [],
+                "holidays": [
+                    {
+                        "date": "2028-01-26",
+                        "name": "Republic Day",
+                        "type": "trading_holiday",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(calendar_module, "DATA_DIR", data_dir)
+    isolated = MarketCalendar()
+    assert isolated.is_within_coverage(date(2028, 1, 26)) is False
+    assert isolated.holiday_name(date(2028, 1, 26)) is None
+    with pytest.raises(CalendarCoverageError):
+        isolated.is_trading_day_safe(date(2028, 1, 26))
 
 
 # --- Session rule tests (using sessions_nse.json) ---

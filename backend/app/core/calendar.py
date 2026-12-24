@@ -67,17 +67,42 @@ class MarketCalendar:
 
     # ---- covered years -------------------------------------------------------
 
-    def _compute_covered_years(self) -> set[int]:
-        """Years covered by XBOM + local holiday files."""
-        years: set[int] = set(range(self.XBOM_EARLIEST, self.XBOM_LATEST + 1))
-        # Add any years that have local holiday files
-        data_path = Path(DATA_DIR)
-        for f in data_path.glob("nse_holidays_*.json"):
+    @staticmethod
+    def _local_holiday_files() -> dict[int, Path]:
+        """Return ``{year: path}`` for local holiday files in the data dir."""
+        files: dict[int, Path] = {}
+        for path in sorted(Path(DATA_DIR).glob("nse_holidays_*.json")):
             try:
-                yr = int(f.stem.split("_")[-1])
-                years.add(yr)
+                year = int(path.stem.split("_")[-1])
             except ValueError:
-                pass
+                continue
+            files[year] = path
+        return files
+
+    @staticmethod
+    def _is_verified_local_file(path: Path, year: int) -> bool:
+        """True only when a local file is verified and explicitly covers year."""
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(data, dict):
+            return False
+        covered = data.get("covered_years")
+        return (
+            data.get("status") == "verified"
+            and isinstance(covered, list)
+            and year in covered
+        )
+
+    def _compute_covered_years(self) -> set[int]:
+        """Years covered by XBOM + verified local holiday files."""
+        years: set[int] = set(range(self.XBOM_EARLIEST, self.XBOM_LATEST + 1))
+        for year, path in self._local_holiday_files().items():
+            if year <= self.XBOM_LATEST:
+                continue
+            if self._is_verified_local_file(path, year):
+                years.add(year)
         return years
 
     @property
@@ -113,23 +138,20 @@ class MarketCalendar:
         and holidays_nse.csv (authoritative base set).
         """
         holiday_map: dict[date, str] = {}
-        data_path = Path(DATA_DIR)
 
         # XBOM holidays for 1997-2026
         if self.XBOM_EARLIEST <= self.XBOM_LATEST:
             for d in self._xbm_holidays_range(self.XBOM_EARLIEST, self.XBOM_LATEST):
                 holiday_map[d] = d.isoformat()
 
-        # Local files for 2027+
-        for f in sorted(data_path.glob("nse_holidays_*.json")):
-            try:
-                yr = int(f.stem.split("_")[-1])
-            except ValueError:
-                continue
+        # Local files for 2027+ (verified files only; templates fail closed)
+        for yr, f in self._local_holiday_files().items():
             if yr <= self.XBOM_LATEST:
                 # XBOM already covers these years; skip
                 continue
-            # 2027+ : local file is mandatory
+            if not self._is_verified_local_file(f, yr):
+                continue
+            # 2027+ : local file is mandatory and must be verified
             local_map = self._parse_local_holiday_map(f)
             holiday_map.update(local_map)
 
