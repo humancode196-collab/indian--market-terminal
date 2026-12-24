@@ -8,7 +8,7 @@ Commands:
     check                   : Verify DB ledger integrity
     run-eod                 : Sync official NSE daily bars (+ delivery data)
     run-ca                  : Sync NSE splits, bonuses, and dividends
-    run-fundamentals        : Sync fundamentals (next slice)
+    run-fundamentals        : Sync NSE results, shareholding, announcements
     checksum                : Compute and display config fingerprint
 """
 
@@ -57,8 +57,18 @@ def _print_run_result(result: dict[str, object]) -> None:
     if "trade_date" in result:
         print(f"Trade date: {result['trade_date']}")
     if "from_date" in result:
-        print(f"Action window: {result['from_date']}..{result['to_date']}")
+        label = (
+            "Action window"
+            if result.get("type") == "corporate_actions"
+            else "Announcement window"
+        )
+        print(f"{label}: {result['from_date']}..{result['to_date']}")
+    if "actions" in result:
         print(f"Recognised actions: {result['actions']}")
+    if "statement_periods" in result:
+        print(f"Statement periods: {result['statement_periods']}")
+        print(f"Shareholding rows: {result['shareholding']}")
+        print(f"Announcements inserted: {result['announcements']}")
     warnings = result.get("warnings")
     if isinstance(warnings, list):
         for warning in warnings:
@@ -95,9 +105,19 @@ def main(argv: list[str] | None = None) -> None:
 
     p_run_fund = sub.add_parser(
         "run-fundamentals",
-        help="Run fundamentals sync (next slice)",
+        help="Sync NSE results, shareholding, and announcements",
     )
     _add_force(p_run_fund)
+    p_run_fund.add_argument(
+        "--from-date",
+        type=_iso_date,
+        help="Announcement window start (YYYY-MM-DD)",
+    )
+    p_run_fund.add_argument(
+        "--to-date",
+        type=_iso_date,
+        help="Announcement window end (YYYY-MM-DD)",
+    )
 
     sub.add_parser("checksum", help="Compute and display config fingerprint")
 
@@ -128,7 +148,11 @@ def main(argv: list[str] | None = None) -> None:
             _print_run_result(result)
 
         elif args.command == "run-fundamentals":
-            result = run_fundamentals(force=args.force)
+            result = run_fundamentals(
+                force=args.force,
+                from_date=args.from_date,
+                to_date=args.to_date,
+            )
             _print_run_result(result)
 
         elif args.command == "checksum":

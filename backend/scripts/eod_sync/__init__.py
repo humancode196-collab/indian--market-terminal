@@ -1,8 +1,9 @@
 """Off-hours NSE EOD sync jobs.
 
 Runs only outside live market hours (or with an explicit backfill date) and
-writes only to live storage tables: ``eod_prices``, ``corporate_actions`` and
-``sync_ledger``. Never touches ``md:ticks``, ``snap:*`` or ``candles_1m``.
+writes only to live storage tables: ``eod_prices``, ``corporate_actions``,
+``statement_periods``, ``shareholding``, ``announcements`` and ``sync_ledger``.
+Never touches ``md:ticks``, ``snap:*`` or ``candles_1m``.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import re
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -42,9 +43,12 @@ from sqlalchemy.pool import NullPool  # noqa: E402
 from app.core.calendar import calendar as market_calendar  # noqa: E402
 from app.core.settings import Settings, get_settings  # noqa: E402
 from app.db.models import (  # noqa: E402
+    Announcements,
     CorporateAction,
     EodPrice,
     Instrument,
+    Shareholding,
+    StatementPeriods,
     SyncLedger,
 )
 
@@ -73,6 +77,15 @@ _DIVIDEND_AMOUNT_RE = re.compile(
     r"\b(?:rs\.?|re\.?)\s*(\d+(?:\.\d+)?)",
     re.IGNORECASE,
 )
+_MONEY_FROM_LAKH = Decimal("100000")
+_MONEY_QUANT = Decimal("0.0001")
+_PERCENT_QUANT = Decimal("0.01")
+_MAX_PERCENT = Decimal("100")
+# Financial-year spans in days used to classify statement periods.
+_QUARTER_MIN_DAYS = 75
+_QUARTER_MAX_DAYS = 110
+_YEAR_MIN_DAYS = 350
+_YEAR_MAX_DAYS = 380
 
 
 class EodSyncError(RuntimeError):
@@ -110,6 +123,63 @@ class CorporateActionRecord:
     ex_date: date
     action_type: str
     ratio: Decimal | None
+
+
+@dataclass(frozen=True)
+class StatementPeriodRecord:
+    instrument_id: str
+    period_end: date
+    period_type: str
+    basis: str
+    audited: bool | None
+    revenue: Decimal | None
+    operating_profit: Decimal | None
+    net_profit: Decimal | None
+    diluted_eps: Decimal | None
+    total_equity: Decimal | None
+    total_debt: Decimal | None
+    as_of: date
+
+
+@dataclass(frozen=True)
+class ShareholdingRecord:
+    instrument_id: str
+    quarter: str
+    promoted_holders: int | None
+    institutional_holders: int | None
+    public_holders: int | None
+    promoted_pct: Decimal | None
+    institutional_pct: Decimal | None
+    public_pct: Decimal | None
+    as_of: date
+
+
+@dataclass(frozen=True)
+class AnnouncementRecord:
+    instrument_id: str
+    announcement_date: date
+    title: str
+    content_type: str | None
+    link: str | None
+    source: str
+
+
+@dataclass(frozen=True)
+class FundamentalsPayload:
+    statement_periods: list[StatementPeriodRecord]
+    shareholding: list[ShareholdingRecord]
+    announcements: list[AnnouncementRecord]
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _FilingMetadata:
+    basis: str
+    audited: bool | None
+    as_of: date | None
+    period_type: str | None
+    period_start: date | None
+    period_end: date | None
 
 
 # ---------------------------------------------------------------------------
@@ -398,11 +468,109 @@ def _parse_nse_date(value: Any) -> date | None:
     text = str(value).strip()
     if not text or text == "-":
         return None
-    for fmt in ("%d-%b-%Y", "%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y"):
+    for fmt in (
+        "%d-%b-%Y",
+        "%d-%m-%Y",
+        "%Y-%m-%d",
+        "%d/%m/%Y",
+        "%d-%b-%Y %H:%M:%S",
+        "%d-%m-%Y %H:%M:%S",
+        "%Y-%m-%d %H:%M:%S",
+    ):
         try:
             return datetime.strptime(text, fmt).date()
         except ValueError:
             continue
+    return None
+
+
+def _parse_numeric(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    return _parse_decimal(str(value))
+
+
+def _first_value(raw: Mapping[str, Any], keys: tuple[str, ...]) -> Any:
+    for key in keys:
+        value = raw.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
+def _clean_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = " ".join(str(value).split())
+    return text or None
+
+
+def _money_from_lakh(value: Any) -> Decimal | None:
+    parsed = _parse_numeric(value)
+    if parsed is None:
+        return None
+    return (parsed * _MONEY_FROM_LAKH).quantize(_MONEY_QUANT)
+
+
+def _decimal4(value: Any) -> Decimal | None:
+    parsed = _parse_numeric(value)
+    if parsed is None:
+        return None
+    return parsed.quantize(_MONEY_QUANT)
+
+
+def _percent(value: Any) -> Decimal | None:
+    parsed = _parse_numeric(value)
+    if parsed is None or parsed < 0 or parsed > _MAX_PERCENT:
+        return None
+    return parsed.quantize(_PERCENT_QUANT)
+
+
+def _parse_basis(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text or text == "-":
+        return None
+    if "non-consolidated" in text or "non consolidated" in text or "standalone" in text:
+        return "standalone"
+    if "consolidated" in text:
+        return "consolidated"
+    return None
+
+
+def _parse_audited(value: Any) -> bool | None:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text or text == "-":
+        return None
+    if "un-audited" in text or "unaudited" in text or "not audited" in text:
+        return False
+    if "audited" in text:
+        return True
+    return None
+
+
+def _classify_period(start: date | None, end: date) -> str | None:
+    if start is None or end < start:
+        return None
+    span = (end - start).days + 1
+    if _QUARTER_MIN_DAYS <= span <= _QUARTER_MAX_DAYS:
+        return "quarter"
+    if _YEAR_MIN_DAYS <= span <= _YEAR_MAX_DAYS:
+        return "year"
+    return None
+
+
+def _period_type_from_metadata(raw: Mapping[str, Any]) -> str | None:
+    text = " ".join(
+        str(raw.get(key) or "") for key in ("period", "relatingTo", "type_Sub")
+    ).lower()
+    if "quarter" in text:
+        return "quarter"
+    if "annual" in text or "year" in text:
+        return "year"
     return None
 
 
@@ -501,6 +669,268 @@ def _corporate_actions_checksum(records: list[CorporateActionRecord]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Fundamentals parsing
+
+
+def _parse_filing_metadata(raw: Mapping[str, Any]) -> _FilingMetadata | None:
+    seq = _clean_text(
+        _first_value(raw, ("seqNumber", "seq_Id", "seq_id", "seqId"))
+    )
+    basis = _parse_basis(
+        _first_value(raw, ("consolidated", "basis", "consolidation"))
+    )
+    if not seq or basis is None:
+        return None
+    as_of = _parse_nse_date(
+        _first_value(
+            raw,
+            (
+                "creation_Date",
+                "broadcast_Date",
+                "broadCastDate",
+                "filingDate",
+                "broadcastDate",
+                "exchdisstime",
+            ),
+        )
+    )
+    period_start = _parse_nse_date(
+        _first_value(raw, ("fromDate", "from_date"))
+    )
+    period_end = _parse_nse_date(
+        _first_value(raw, ("toDate", "qe_Date", "period_end"))
+    )
+    return _FilingMetadata(
+        basis=basis,
+        audited=_parse_audited(raw.get("audited")),
+        as_of=as_of,
+        period_type=_period_type_from_metadata(raw),
+        period_start=period_start,
+        period_end=period_end,
+    )
+
+
+def normalize_statement_periods(    instrument_id: str,
+    legacy_filings: Iterable[Mapping[str, Any]] = (),
+    xbrl_filings: Iterable[Mapping[str, Any]] = (),
+    comparison_rows: Iterable[Mapping[str, Any]] = (),
+) -> list[StatementPeriodRecord]:
+    """Join NSE filing metadata with results-comparison numeric rows.
+
+    ``results_comparison`` monetary figures are inRupees lakhs and converted
+    to full rupees here. Basis and audit status come from filing metadata keyed
+    by filing sequence number; rows without metadata are skipped so
+    consolidated and standalone figures are never mixed. Fields not present in
+    the NSE comparison payload remain ``None``.
+    """
+    metadata: dict[str, _FilingMetadata] = {}
+    for collection in (legacy_filings, xbrl_filings):
+        for raw in collection:
+            if not isinstance(raw, Mapping):
+                continue
+            parsed = _parse_filing_metadata(raw)
+            if parsed is None:
+                continue
+            seq = _clean_text(
+                _first_value(raw, ("seqNumber", "seq_Id", "seq_id", "seqId"))
+            )
+            if seq is not None:
+                metadata[seq] = parsed
+
+    records: dict[tuple[date, str, str], StatementPeriodRecord] = {}
+    for raw in comparison_rows:
+        if not isinstance(raw, Mapping):
+            continue
+        seq = _clean_text(
+            _first_value(raw, ("re_seq_num", "seqNumber", "seq_Id"))
+        )
+        if seq is None:
+            continue
+        meta = metadata.get(seq)
+        if meta is None:
+            continue
+        period_end = (
+            _parse_nse_date(_first_value(raw, ("re_to_dt", "toDate")))
+            or meta.period_end
+        )
+        if period_end is None:
+            continue
+        period_start = (
+            _parse_nse_date(_first_value(raw, ("re_from_dt", "fromDate")))
+            or meta.period_start
+        )
+        period_type = (
+            _classify_period(period_start, period_end) or meta.period_type
+        )
+        if period_type is None:
+            continue
+        as_of = (
+            _parse_nse_date(_first_value(raw, ("re_create_dt",)))
+            or meta.as_of
+            or period_end
+        )
+        record = StatementPeriodRecord(
+            instrument_id=instrument_id,
+            period_end=period_end,
+            period_type=period_type,
+            basis=meta.basis,
+            audited=meta.audited,
+            revenue=_money_from_lakh(
+                _first_value(raw, ("re_total_inc", "re_net_sale"))
+            ),
+            operating_profit=None,
+            net_profit=_money_from_lakh(
+                _first_value(raw, ("re_net_profit",))
+            ),
+            diluted_eps=_decimal4(
+                _first_value(
+                    raw,
+                    ("re_diluted_eps", "re_dilut_eps_for_cont_dic_opr"),
+                )
+            ),
+            total_equity=None,
+            total_debt=None,
+            as_of=as_of,
+        )
+        key = (record.period_end, record.period_type, record.basis)
+        existing = records.get(key)
+        if existing is None or record.as_of >= existing.as_of:
+            records[key] = record
+    return [records[key] for key in sorted(records)]
+
+
+def normalize_shareholding(
+    instrument_id: str,
+    raw_rows: Iterable[Mapping[str, Any]],
+) -> list[ShareholdingRecord]:
+    """Parse NSE shareholding-pattern rows into ``ShareholdingRecord`` values.
+
+    NSE supplies promoter-group and public percentages plus an as-on date.
+    Institutional percentages and holder counts are not in that payload and
+    stay ``None``. The API returns latest records first, so the first valid
+    row per as-on date wins.
+    """
+    records: dict[tuple[str, date], ShareholdingRecord] = {}
+    for raw in raw_rows:
+        if not isinstance(raw, Mapping):
+            continue
+        as_of = _parse_nse_date(
+            _first_value(raw, ("date", "as_of", "asOnDate"))
+        )
+        if as_of is None:
+            continue
+        quarter = f"{as_of.year}-Q{(as_of.month - 1) // 3 + 1}"
+        key = (quarter, as_of)
+        if key in records:
+            continue
+        records[key] = ShareholdingRecord(
+            instrument_id=instrument_id,
+            quarter=quarter,
+            promoted_holders=None,
+            institutional_holders=None,
+            public_holders=None,
+            promoted_pct=_percent(
+                _first_value(raw, ("pr_and_prgrp", "promoted_pct"))
+            ),
+            institutional_pct=None,
+            public_pct=_percent(
+                _first_value(raw, ("public_val", "public_pct"))
+            ),
+            as_of=as_of,
+        )
+    return sorted(
+        records.values(),
+        key=lambda record: (record.instrument_id, record.as_of, record.quarter),
+    )
+
+
+def normalize_announcements(
+    raw_rows: Iterable[Mapping[str, Any]],
+    known_instruments: set[str] | None = None,
+) -> list[AnnouncementRecord]:
+    """Parse NSE corporate announcements and filter to known instruments."""
+    records: dict[tuple[str, date, str, str | None], AnnouncementRecord] = {}
+    for raw in raw_rows:
+        if not isinstance(raw, Mapping):
+            continue
+        symbol = str(raw.get("symbol") or "").strip().upper()
+        if not symbol or not _SYMBOL_RE.fullmatch(symbol):
+            continue
+        instrument_id = f"NSE:{symbol}"
+        if (
+            known_instruments is not None
+            and instrument_id not in known_instruments
+        ):
+            continue
+        announcement_date = _parse_nse_date(
+            _first_value(
+                raw,
+                ("an_dt", "sort_date", "announcement_date", "exchdisstime"),
+            )
+        )
+        if announcement_date is None:
+            continue
+        content_type = _clean_text(raw.get("desc") or raw.get("content_type"))
+        title = _clean_text(
+            _first_value(raw, ("attchmntText", "title", "desc"))
+        )
+        if not title:
+            continue
+        link = _clean_text(_first_value(raw, ("attchmntFile", "link")))
+        record = AnnouncementRecord(
+            instrument_id=instrument_id,
+            announcement_date=announcement_date,
+            title=title,
+            content_type=content_type,
+            link=link,
+            source=SOURCE_NAME,
+        )
+        records[(instrument_id, announcement_date, title, link)] = record
+    return sorted(
+        records.values(),
+        key=lambda record: (
+            record.instrument_id,
+            record.announcement_date,
+            record.title,
+            record.link or "",
+        ),
+    )
+
+
+def _json_record(record: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    for key, value in asdict(record).items():
+        if isinstance(value, date):
+            payload[key] = value.isoformat()
+        elif isinstance(value, Decimal):
+            payload[key] = str(value)
+        else:
+            payload[key] = value
+    return payload
+
+
+def _fundamentals_checksum(
+    periods: list[StatementPeriodRecord],
+    shareholdings: list[ShareholdingRecord],
+    announcements: list[AnnouncementRecord],
+) -> str:
+    payload = json.dumps(
+        {
+            "statement_periods": [_json_record(record) for record in periods],
+            "shareholding": [
+                _json_record(record) for record in shareholdings
+            ],
+            "announcements": [
+                _json_record(record) for record in announcements
+            ],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return _dataset_checksum(b"fundamentals", payload)
+
+
+# ---------------------------------------------------------------------------
 # NSE client and fetching
 
 
@@ -588,6 +1018,146 @@ def _fetch_corporate_actions(
     return raw
 
 
+def _mapping_items(raw: Any, label: str) -> list[Mapping[str, Any]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise EodSyncError(f"NSE {label} response was not a list")
+    return [item for item in raw if isinstance(item, Mapping)]
+
+
+def _extract_xbrl_filings(raw: Any) -> list[Mapping[str, Any]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, Mapping):
+        raise EodSyncError(
+            "NSE integrated financial results response was not an object"
+        )
+    return _mapping_items(
+        raw.get("data"), "integrated financial results"
+    )
+
+
+def _extract_comparison_rows(raw: Any) -> list[Mapping[str, Any]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, Mapping):
+        raise EodSyncError(
+            "NSE results comparison response was not an object"
+        )
+    return _mapping_items(raw.get("resCmpData"), "results comparison")
+
+
+def _fetch_symbol_fundamentals(
+    client: Any, symbol: str, instrument_id: str
+) -> tuple[list[StatementPeriodRecord], list[ShareholdingRecord]]:
+    try:
+        legacy = client.financial_results(
+            segment="equities", period="quarterly", symbol=symbol
+        )
+    except Exception as exc:
+        raise EodSyncError(
+            f"failed to fetch NSE financial results for {symbol}: {exc}"
+        ) from exc
+    try:
+        xbrl = client.financial_results_with_xbrl(
+            symbol=symbol, index="equities"
+        )
+    except Exception as exc:
+        raise EodSyncError(
+            f"failed to fetch NSE XBRL results for {symbol}: {exc}"
+        ) from exc
+    try:
+        comparison = client.results_comparison(symbol)
+    except Exception as exc:
+        raise EodSyncError(
+            f"failed to fetch NSE results comparison for {symbol}: {exc}"
+        ) from exc
+    try:
+        shareholding_raw = client.shareholding(symbol)
+    except Exception as exc:
+        raise EodSyncError(
+            f"failed to fetch NSE shareholding for {symbol}: {exc}"
+        ) from exc
+
+    periods = normalize_statement_periods(
+        instrument_id,
+        legacy_filings=_mapping_items(legacy, "financial results"),
+        xbrl_filings=_extract_xbrl_filings(xbrl),
+        comparison_rows=_extract_comparison_rows(comparison),
+    )
+    shareholdings = normalize_shareholding(
+        instrument_id,
+        _mapping_items(shareholding_raw, "shareholding"),
+    )
+    return periods, shareholdings
+
+
+def _fetch_announcements(
+    client: Any, from_date: date, to_date: date
+) -> list[Mapping[str, Any]]:
+    try:
+        raw = client.announcements(
+            index="equities", from_date=from_date, to_date=to_date
+        )
+    except Exception as exc:
+        raise EodSyncError(
+            f"failed to fetch NSE announcements: {exc}"
+        ) from exc
+    return _mapping_items(raw, "announcements")
+
+
+def _fetch_fundamentals(
+    client: Any,
+    known: Mapping[str, str],
+    from_date: date,
+    to_date: date,
+) -> FundamentalsPayload:
+    periods: list[StatementPeriodRecord] = []
+    shareholdings: list[ShareholdingRecord] = []
+    warnings: list[str] = []
+    for instrument_id, symbol in sorted(
+        known.items(), key=lambda item: (item[1], item[0])
+    ):
+        try:
+            symbol_periods, symbol_shareholding = _fetch_symbol_fundamentals(
+                client, symbol, instrument_id
+            )
+        except EodSyncError as exc:
+            warnings.append(str(exc))
+            continue
+        periods.extend(symbol_periods)
+        shareholdings.extend(symbol_shareholding)
+
+    raw_announcements = (
+        _fetch_announcements(client, from_date, to_date) if known else []
+    )
+    announcements = normalize_announcements(
+        raw_announcements, set(known)
+    )
+    return FundamentalsPayload(
+        statement_periods=sorted(
+            periods,
+            key=lambda record: (
+                record.instrument_id,
+                record.period_end,
+                record.period_type,
+                record.basis,
+            ),
+        ),
+        shareholding=sorted(
+            shareholdings,
+            key=lambda record: (
+                record.instrument_id,
+                record.as_of,
+                record.quarter,
+            ),
+        ),
+        announcements=announcements,
+        warnings=warnings,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Database writes and ledger
 
@@ -648,6 +1218,99 @@ async def _upsert_corporate_actions(
     return len(records)
 
 
+async def _upsert_statement_periods(
+    session: AsyncSession, records: list[StatementPeriodRecord]
+) -> int:
+    if not records:
+        return 0
+    insert = _dialect_session_insert(session, StatementPeriods)
+    stmt = insert.values([asdict(record) for record in records])
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[
+            "instrument_id",
+            "period_end",
+            "period_type",
+            "basis",
+        ],
+        set_={
+            "audited": stmt.excluded.audited,
+            "revenue": stmt.excluded.revenue,
+            "operating_profit": stmt.excluded.operating_profit,
+            "net_profit": stmt.excluded.net_profit,
+            "diluted_eps": stmt.excluded.diluted_eps,
+            "total_equity": stmt.excluded.total_equity,
+            "total_debt": stmt.excluded.total_debt,
+            "as_of": stmt.excluded.as_of,
+        },
+    )
+    await session.execute(stmt)
+    return len(records)
+
+
+async def _upsert_shareholding(
+    session: AsyncSession, records: list[ShareholdingRecord]
+) -> int:
+    if not records:
+        return 0
+    insert = _dialect_session_insert(session, Shareholding)
+    stmt = insert.values([asdict(record) for record in records])
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["instrument_id", "quarter", "as_of"],
+        set_={
+            "promoted_holders": stmt.excluded.promoted_holders,
+            "institutional_holders": stmt.excluded.institutional_holders,
+            "public_holders": stmt.excluded.public_holders,
+            "promoted_pct": stmt.excluded.promoted_pct,
+            "institutional_pct": stmt.excluded.institutional_pct,
+            "public_pct": stmt.excluded.public_pct,
+        },
+    )
+    await session.execute(stmt)
+    return len(records)
+
+
+async def _insert_announcements(
+    session: AsyncSession, records: list[AnnouncementRecord]
+) -> int:
+    if not records:
+        return 0
+    instrument_ids = sorted({record.instrument_id for record in records})
+    dates = [record.announcement_date for record in records]
+    existing_result = await session.execute(
+        select(
+            Announcements.instrument_id,
+            Announcements.announcement_date,
+            Announcements.title,
+            Announcements.link,
+        ).where(
+            Announcements.instrument_id.in_(instrument_ids),
+            Announcements.announcement_date >= min(dates),
+            Announcements.announcement_date <= max(dates),
+        )
+    )
+    existing = {
+        (row[0], row[1], row[2], row[3])
+        for row in existing_result.all()
+    }
+    new_records = [
+        record
+        for record in records
+        if (
+            record.instrument_id,
+            record.announcement_date,
+            record.title,
+            record.link,
+        )
+        not in existing
+    ]
+    if new_records:
+        session.add_all(
+            [Announcements(**asdict(record)) for record in new_records]
+        )
+        await session.flush()
+    return len(new_records)
+
+
 async def _latest_ledger_row(
     session: AsyncSession, run_type: str
 ) -> SyncLedger | None:
@@ -660,7 +1323,7 @@ async def _latest_ledger_row(
     return result.scalar_one_or_none()
 
 
-async def _add_ledger_entry(  # noqa: PLR0913
+async def _add_ledger_entry(    # noqa: PLR0913
     session: AsyncSession,
     *,
     run_type: str,
@@ -685,7 +1348,7 @@ async def _add_ledger_entry(  # noqa: PLR0913
     return int(count_result.scalar_one())
 
 
-def _base_result(  # noqa: PLR0913
+def _base_result(    # noqa: PLR0913
     *,
     status: str,
     run_type: str,
@@ -823,6 +1486,77 @@ async def _commit_corporate_actions(
         )
 
 
+async def _commit_fundamentals(    factory: SessionFactory,
+    *,
+    payload: FundamentalsPayload,
+    force: bool,
+    run_at: datetime,
+) -> dict[str, Any]:
+    periods = payload.statement_periods
+    shareholdings = payload.shareholding
+    announcements = payload.announcements
+    checksum = _fundamentals_checksum(periods, shareholdings, announcements)
+    async with factory() as session:
+        latest = await _latest_ledger_row(session, "fundamentals")
+        if (
+            not force
+            and latest is not None
+            and latest.status in {"completed", "skipped"}
+            and latest.checksum == checksum
+        ):
+            entries = await _add_ledger_entry(
+                session,
+                run_type="fundamentals",
+                run_at=run_at,
+                status="skipped",
+                checksum=checksum,
+                rows_affected=0,
+            )
+            await session.commit()
+            result = _base_result(
+                status="skipped",
+                run_type="fundamentals",
+                checksum=checksum,
+                rows_affected=0,
+                ledger_entries=entries,
+                run_at=run_at,
+            )
+            result.update(
+                statement_periods=0, shareholding=0, announcements=0
+            )
+            return result
+
+        period_rows = await _upsert_statement_periods(session, periods)
+        share_rows = await _upsert_shareholding(session, shareholdings)
+        announcement_rows = await _insert_announcements(
+            session, announcements
+        )
+        total_rows = period_rows + share_rows + announcement_rows
+        entries = await _add_ledger_entry(
+            session,
+            run_type="fundamentals",
+            run_at=run_at,
+            status="completed",
+            checksum=checksum,
+            rows_affected=total_rows,
+        )
+        await session.commit()
+        result = _base_result(
+            status="completed",
+            run_type="fundamentals",
+            checksum=checksum,
+            rows_affected=total_rows,
+            ledger_entries=entries,
+            run_at=run_at,
+        )
+        result.update(
+            statement_periods=period_rows,
+            shareholding=share_rows,
+            announcements=announcement_rows,
+        )
+        return result
+
+
 # ---------------------------------------------------------------------------
 # Public jobs
 
@@ -876,7 +1610,7 @@ def run_eod_prices(
     return result
 
 
-def run_corporate_actions(  # noqa: PLR0913
+def run_corporate_actions(    # noqa: PLR0913
     *,
     force: bool = False,
     from_date: date | datetime | None = None,
@@ -934,12 +1668,95 @@ def run_corporate_actions(  # noqa: PLR0913
     return result
 
 
-def run_fundamentals(*, force: bool = False) -> dict[str, Any]:
-    """Placeholder retained for the next slice: NSE fundamentals sync."""
-    raise EodSyncError(
-        "fundamentals sync is not implemented yet; eod_prices and "
-        "corporate_actions are implemented"
+def _fundamentals_window(
+    local_now: datetime,
+    from_date: date | datetime | None,
+    to_date: date | datetime | None,
+) -> tuple[date, date]:
+    if from_date is not None or to_date is not None:
+        end_date = (
+            _coerce_date(to_date, "to_date")
+            if to_date is not None
+            else local_now.date()
+        )
+        start_date = (
+            _coerce_date(from_date, "from_date")
+            if from_date is not None
+            else end_date - timedelta(days=30)
+        )
+        if start_date > end_date:
+            raise EodSyncError("from_date must be on or before to_date")
+        return start_date, end_date
+    end_date = local_now.date()
+    return end_date - timedelta(days=30), end_date
+
+
+def run_fundamentals(    # noqa: PLR0913
+    *,
+    force: bool = False,
+    from_date: date | datetime | None = None,
+    to_date: date | datetime | None = None,
+    client: Any | None = None,
+    session_factory: SessionFactory | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Sync NSE results, shareholding patterns, and announcements."""
+    local_now = _normalize_now(now)
+    _assert_off_hours(local_now)
+    start_date, end_date = _fundamentals_window(
+        local_now, from_date, to_date
     )
+    if session_factory is None:
+        _resolve_database_url()
+    run_at = local_now.astimezone(timezone.utc)
+
+    with tempfile.TemporaryDirectory(prefix="eod_sync_") as tmp:
+        folder = Path(tmp)
+
+        async def operation(
+            factory: SessionFactory,
+        ) -> tuple[dict[str, Any], list[str]]:
+            async with factory() as session:
+                result = await session.execute(
+                    select(Instrument.instrument_id, Instrument.symbol).where(
+                        Instrument.exchange == "NSE",
+                        Instrument.active.is_(True),
+                    )
+                )
+                known = {
+                    str(instrument_id): str(symbol).strip().upper()
+                    for instrument_id, symbol in result.all()
+                }
+            if known:
+                if client is None:
+                    with _open_nse_client(folder) as active_client:
+                        payload = _fetch_fundamentals(
+                            active_client, known, start_date, end_date
+                        )
+                else:
+                    payload = _fetch_fundamentals(
+                        client, known, start_date, end_date
+                    )
+            else:
+                payload = FundamentalsPayload([], [], [])
+            committed = await _commit_fundamentals(
+                factory,
+                payload=payload,
+                force=force,
+                run_at=run_at,
+            )
+            return committed, payload.warnings
+
+        result, warnings = asyncio.run(
+            _with_db(operation, session_factory)
+        )
+
+    result["from_date"] = start_date.isoformat()
+    result["to_date"] = end_date.isoformat()
+    result["source"] = SOURCE_NAME
+    if warnings:
+        result["warnings"] = warnings
+    return result
 
 
 def verify_ledger(
@@ -975,12 +1792,19 @@ def verify_ledger(
 
 __all__ = [
     "SOURCE_NAME",
+    "AnnouncementRecord",
     "CorporateActionRecord",
     "DeliveryData",
     "EodPriceRecord",
     "EodSyncError",
+    "FundamentalsPayload",
+    "ShareholdingRecord",
+    "StatementPeriodRecord",
     "compute_config_checksum",
+    "normalize_announcements",
     "normalize_corporate_actions",
+    "normalize_shareholding",
+    "normalize_statement_periods",
     "parse_bhavcopy_csv",
     "parse_corporate_action",
     "parse_delivery_csv",

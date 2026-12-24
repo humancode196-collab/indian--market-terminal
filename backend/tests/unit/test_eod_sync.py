@@ -7,7 +7,7 @@ import asyncio
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import pytest
 from sqlalchemy import func, select
@@ -22,17 +22,23 @@ from sqlalchemy.pool import NullPool
 from app.core.calendar import IST
 from app.core.settings import ModeIsolationError, Settings
 from app.db.models import (
+    Announcements,
     Base,
     Candle1m,
     CorporateAction,
     EodPrice,
     Instrument,
+    Shareholding,
+    StatementPeriods,
     SyncLedger,
 )
 from scripts import eod_sync
 from scripts.eod_sync import (
     EodSyncError,
+    normalize_announcements,
     normalize_corporate_actions,
+    normalize_shareholding,
+    normalize_statement_periods,
     parse_bhavcopy_csv,
     parse_corporate_action,
     parse_delivery_csv,
@@ -129,6 +135,12 @@ class FakeNseClient:
         delivery: Path | None = None,
         delivery_unavailable: bool = False,
         actions: list[dict[str, Any]] | None = None,
+        legacy_filings: dict[str, list[dict[str, Any]]] | None = None,
+        xbrl_filings: dict[str, list[dict[str, Any]]] | None = None,
+        comparison: dict[str, list[dict[str, Any]]] | None = None,
+        shareholding: dict[str, list[dict[str, Any]]] | None = None,
+        announcements: list[dict[str, Any]] | None = None,
+        failing_results_symbols: set[str] | None = None,
     ) -> None:
         self.bhav = bhav
         self.delivery = delivery
@@ -136,6 +148,14 @@ class FakeNseClient:
         self.actions_payload = actions or []
         self.price_calls: list[date] = []
         self.action_calls: list[tuple[str, date | None, date | None]] = []
+        self.legacy_filings = legacy_filings or {}
+        self.xbrl_filings = xbrl_filings or {}
+        self.comparison = comparison or {}
+        self.shareholding_payload = shareholding or {}
+        self.announcements_payload = announcements or []
+        self.failing_results_symbols = failing_results_symbols or set()
+        self.fundamental_calls: list[tuple[str, str]] = []
+        self.announcement_calls: list[tuple[str, date | None, date | None]] = []
 
     def equity_bhavcopy(self, trade_date: date, folder: Path | None = None) -> Path:
         assert folder is not None
@@ -160,6 +180,54 @@ class FakeNseClient:
     ) -> list[dict[str, Any]]:
         self.action_calls.append((segment, from_date, to_date))
         return self.actions_payload
+
+    def financial_results(
+        self,
+        *,
+        segment: str = "equities",
+        period: str = "quarterly",
+        symbol: str | None = None,
+    ) -> list[dict[str, Any]]:
+        assert segment == "equities"
+        assert period == "quarterly"
+        assert symbol is not None
+        self.fundamental_calls.append(("financial_results", symbol))
+        if symbol in self.failing_results_symbols:
+            raise RuntimeError(f"results unavailable for {symbol}")
+        return self.legacy_filings.get(symbol, [])
+
+    def financial_results_with_xbrl(
+        self,
+        *,
+        symbol: str | None = None,
+        index: str = "equities",
+    ) -> dict[str, Any]:
+        assert index == "equities"
+        assert symbol is not None
+        self.fundamental_calls.append(("financial_results_with_xbrl", symbol))
+        rows = self.xbrl_filings.get(symbol, [])
+        return {"data": rows, "size": 20, "page": 1, "totalCount": len(rows)}
+
+    def results_comparison(self, symbol: str) -> dict[str, Any]:
+        self.fundamental_calls.append(("results_comparison", symbol))
+        return {"resCmpData": self.comparison.get(symbol, [])}
+
+    def shareholding(
+        self, symbol: str, index: str = "equities"
+    ) -> list[dict[str, Any]]:
+        assert index == "equities"
+        self.fundamental_calls.append(("shareholding", symbol))
+        return self.shareholding_payload.get(symbol, [])
+
+    def announcements(
+        self,
+        *,
+        index: str = "equities",
+        from_date: date | None = None,
+        to_date: date | None = None,
+    ) -> list[dict[str, Any]]:
+        self.announcement_calls.append((index, from_date, to_date))
+        return self.announcements_payload
 
 
 def _new_sqlite_factory(
@@ -267,6 +335,111 @@ def _db_state(
                     for row in ledger
                 ],
                 "candles": candle_count,
+            }
+
+    return asyncio.run(read())
+
+
+def _fundamentals_db_state(
+    factory: async_sessionmaker[AsyncSession],
+) -> dict[str, Any]:
+    async def read() -> dict[str, Any]:
+        async with factory() as session:
+            periods = list(
+                (
+                    await session.execute(
+                        select(StatementPeriods).order_by(
+                            StatementPeriods.instrument_id,
+                            StatementPeriods.period_end,
+                            StatementPeriods.basis,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            shares = list(
+                (
+                    await session.execute(
+                        select(Shareholding).order_by(
+                            Shareholding.instrument_id,
+                            Shareholding.as_of,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            announcements = list(
+                (
+                    await session.execute(
+                        select(Announcements).order_by(
+                            Announcements.instrument_id,
+                            Announcements.announcement_date,
+                            Announcements.title,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            ledger = list(
+                (await session.execute(select(SyncLedger).order_by(SyncLedger.id)))
+                .scalars()
+                .all()
+            )
+            return {
+                "periods": [
+                    {
+                        "instrument_id": row.instrument_id,
+                        "period_end": row.period_end,
+                        "period_type": row.period_type,
+                        "basis": row.basis,
+                        "audited": row.audited,
+                        "revenue": row.revenue,
+                        "operating_profit": row.operating_profit,
+                        "net_profit": row.net_profit,
+                        "diluted_eps": row.diluted_eps,
+                        "total_equity": row.total_equity,
+                        "total_debt": row.total_debt,
+                        "as_of": row.as_of,
+                    }
+                    for row in periods
+                ],
+                "shareholding": [
+                    {
+                        "instrument_id": row.instrument_id,
+                        "quarter": row.quarter,
+                        "promoted_holders": row.promoted_holders,
+                        "institutional_holders": row.institutional_holders,
+                        "public_holders": row.public_holders,
+                        "promoted_pct": row.promoted_pct,
+                        "institutional_pct": row.institutional_pct,
+                        "public_pct": row.public_pct,
+                        "as_of": row.as_of,
+                    }
+                    for row in shares
+                ],
+                "announcements": [
+                    {
+                        "instrument_id": row.instrument_id,
+                        "announcement_date": row.announcement_date,
+                        "title": row.title,
+                        "content_type": row.content_type,
+                        "link": row.link,
+                        "source": row.source,
+                    }
+                    for row in announcements
+                ],
+                "ledger": [
+                    {
+                        "run_type": row.run_type,
+                        "status": row.status,
+                        "checksum": row.checksum,
+                        "rows_affected": row.rows_affected,
+                    }
+                    for row in ledger
+                ],
             }
 
     return asyncio.run(read())
@@ -437,6 +610,182 @@ def test_normalize_actions_filters_unknown_and_dedupes_last() -> None:
 
 
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Fundamentals parsing
+
+
+def test_normalize_statement_periods_joins_metadata_and_converts_lakhs() -> None:
+    legacy: list[Mapping[str, Any]] = [
+        {
+            "symbol": "RELIANCE",
+            "seqNumber": "1189823",
+            "consolidated": "Non-Consolidated",
+            "audited": "Un-Audited",
+            "broadCastDate": "16-Jan-2025 20:20:21",
+            "period": "Quarterly",
+            "fromDate": "01-Oct-2024",
+            "toDate": "31-Dec-2024",
+        },
+        {
+            "seqNumber": "999999",
+            "consolidated": "-",
+            "audited": "Audited",
+        },
+    ]
+    xbrl: list[Mapping[str, Any]] = [
+        {
+            "symbol": "RELIANCE",
+            "seq_Id": "2001",
+            "consolidated": "Consolidated",
+            "audited": "Audited",
+            "creation_Date": "15-Oct-2026 18:00:00",
+            "qe_Date": "30-Sep-2026",
+        }
+    ]
+    comparison: list[Mapping[str, Any]] = [
+        {
+            "re_seq_num": "1189823",
+            "re_from_dt": "01-OCT-2024",
+            "re_to_dt": "31-DEC-2024",
+            "re_total_inc": "13147400",
+            "re_net_sale": "12826000",
+            "re_net_profit": "872100",
+            "re_diluted_eps": None,
+            "re_dilut_eps_for_cont_dic_opr": "6.44",
+            "re_create_dt": "16-JAN-2025",
+        },
+        {
+            "re_seq_num": "2001",
+            "re_from_dt": "01-OCT-2025",
+            "re_to_dt": "30-SEP-2026",
+            "re_total_inc": None,
+            "re_net_sale": "5000000",
+            "re_net_profit": "500000",
+            "re_diluted_eps": "5.25",
+            "re_create_dt": None,
+        },
+        {
+            "re_seq_num": "404",
+            "re_from_dt": "01-OCT-2026",
+            "re_to_dt": "31-DEC-2026",
+            "re_total_inc": "100",
+        },
+        {
+            "re_seq_num": "2001",
+            "re_from_dt": "01-APR-2026",
+            "re_to_dt": "30-SEP-2026",
+            "re_total_inc": "100",
+        },
+    ]
+
+    records = normalize_statement_periods(
+        "NSE:RELIANCE", legacy, xbrl, comparison
+    )
+    assert len(records) == 2
+    quarterly = records[0]
+    assert quarterly.period_end == date(2024, 12, 31)
+    assert quarterly.period_type == "quarter"
+    assert quarterly.basis == "standalone"
+    assert quarterly.audited is False
+    assert quarterly.as_of == date(2025, 1, 16)
+    assert quarterly.revenue == Decimal("1314740000000.0000")
+    assert quarterly.net_profit == Decimal("87210000000.0000")
+    assert quarterly.diluted_eps == Decimal("6.4400")
+    assert quarterly.operating_profit is None
+    assert quarterly.total_equity is None
+    assert quarterly.total_debt is None
+
+    annual = records[1]
+    assert annual.period_end == date(2026, 9, 30)
+    assert annual.period_type == "year"
+    assert annual.basis == "consolidated"
+    assert annual.audited is True
+    assert annual.as_of == date(2026, 10, 15)
+    assert annual.revenue == Decimal("500000000000.0000")
+    assert annual.net_profit == Decimal("50000000000.0000")
+    assert annual.diluted_eps == Decimal("5.2500")
+
+
+def test_normalize_shareholding_and_announcements_filter_and_dedupe() -> None:
+    shares = normalize_shareholding(
+        "NSE:RELIANCE",
+        [
+            {
+                "date": "30-SEP-2026",
+                "pr_and_prgrp": "50.014",
+                "public_val": "49.986",
+            },
+            {"date": "30-SEP-2026", "pr_and_prgrp": "1", "public_val": "2"},
+            {"date": "30-JUN-2026", "pr_and_prgrp": "150", "public_val": "-"},
+        ],
+    )
+    assert len(shares) == 2
+    june, september = shares
+    assert june.quarter == "2026-Q2"
+    assert june.promoted_pct is None
+    assert june.public_pct is None
+    assert june.promoted_holders is None
+    assert june.institutional_pct is None
+    assert september.quarter == "2026-Q3"
+    assert september.as_of == date(2026, 9, 30)
+    assert september.promoted_pct == Decimal("50.01")
+    assert september.public_pct == Decimal("49.99")
+
+    announcements = normalize_announcements(
+        [
+            {
+                "symbol": "RELIANCE",
+                "desc": "Updates",
+                "attchmntText": "Board   meeting outcome",
+                "attchmntFile": "https://example.invalid/1.pdf",
+                "an_dt": "18-Dec-2026 10:00:00",
+            },
+            {
+                "symbol": "RELIANCE",
+                "desc": "Updates",
+                "attchmntText": "Board meeting outcome",
+                "attchmntFile": "https://example.invalid/1.pdf",
+                "an_dt": "18-Dec-2026 10:00:00",
+            },
+            {
+                "symbol": "UNKNOWN",
+                "desc": "Updates",
+                "attchmntText": "Ignored",
+                "an_dt": "18-Dec-2026 10:00:00",
+            },
+            {
+                "symbol": "TCS",
+                "desc": "Result",
+                "sort_date": "2026-12-19 11:30:00",
+                "attchmntText": "  Financial results  ",
+            },
+            {
+                "symbol": "RELIANCE",
+                "attchmntText": "Missing date",
+                "an_dt": "bad-date",
+            },
+            {
+                "symbol": "RELIANCE",
+                "an_dt": "18-Dec-2026 10:00:00",
+            },
+        ],
+        {"NSE:RELIANCE", "NSE:TCS"},
+    )
+    assert len(announcements) == 2
+    reliance, tcs = announcements
+    assert reliance.instrument_id == "NSE:RELIANCE"
+    assert reliance.announcement_date == date(2026, 12, 18)
+    assert reliance.title == "Board meeting outcome"
+    assert reliance.content_type == "Updates"
+    assert reliance.link == "https://example.invalid/1.pdf"
+    assert reliance.source == "nse"
+    assert tcs.instrument_id == "NSE:TCS"
+    assert tcs.announcement_date == date(2026, 12, 19)
+    assert tcs.title == "Financial results"
+    assert tcs.content_type == "Result"
+    assert tcs.link is None
+
+
 # Guards and isolation
 
 
@@ -490,6 +839,13 @@ def test_public_eod_jobs_reject_market_hours_even_with_explicit_dates() -> None:
         )
     with pytest.raises(EodSyncError, match="outside live market hours"):
         run_corporate_actions(
+            from_date=date(2026, 11, 1),
+            to_date=date(2027, 1, 31),
+            now=now,
+            client=FakeNseClient(),
+        )
+    with pytest.raises(EodSyncError, match="outside live market hours"):
+        run_fundamentals(
             from_date=date(2026, 11, 1),
             to_date=date(2027, 1, 31),
             now=now,
@@ -560,16 +916,14 @@ def test_eod_sync_imports_no_core_processes_or_redis() -> None:
             )
     assert offenders == []
     assert model_imports == {
+        "Announcements",
         "CorporateAction",
         "EodPrice",
         "Instrument",
+        "Shareholding",
+        "StatementPeriods",
         "SyncLedger",
     }
-
-
-def test_run_fundamentals_fails_clearly_until_implemented() -> None:
-    with pytest.raises(EodSyncError, match="not implemented"):
-        run_fundamentals()
 
 
 # ---------------------------------------------------------------------------
@@ -844,3 +1198,292 @@ def test_corporate_actions_job_filters_upserts_and_is_idempotent(
     assert len(state["actions"]) == 4
     bonus = next(row for row in state["actions"] if row["action_type"] == "bonus")
     assert bonus["ratio"] == Decimal("2.0000")
+
+
+def test_fundamentals_job_upserts_ledger_and_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    client = FakeNseClient(
+        legacy_filings={
+            "RELIANCE": [
+                {
+                    "symbol": "RELIANCE",
+                    "seqNumber": "1189823",
+                    "consolidated": "Non-Consolidated",
+                    "audited": "Un-Audited",
+                    "broadCastDate": "16-Jan-2025 20:20:21",
+                    "period": "Quarterly",
+                }
+            ],
+            "TCS": [
+                {
+                    "symbol": "TCS",
+                    "seqNumber": "3001",
+                    "consolidated": "Consolidated",
+                    "audited": "Un-Audited",
+                    "broadCastDate": "10-Jul-2026 18:00:00",
+                    "period": "Quarterly",
+                }
+            ],
+        },
+        xbrl_filings={
+            "RELIANCE": [
+                {
+                    "symbol": "RELIANCE",
+                    "seq_Id": "2001",
+                    "consolidated": "Consolidated",
+                    "audited": "Audited",
+                    "creation_Date": "15-Oct-2026 18:00:00",
+                    "qe_Date": "30-Sep-2026",
+                }
+            ],
+        },
+        comparison={
+            "RELIANCE": [
+                {
+                    "re_seq_num": "1189823",
+                    "re_from_dt": "01-OCT-2024",
+                    "re_to_dt": "31-DEC-2024",
+                    "re_total_inc": "13147400",
+                    "re_net_profit": "872100",
+                    "re_dilut_eps_for_cont_dic_opr": "6.44",
+                    "re_create_dt": "16-JAN-2025",
+                },
+                {
+                    "re_seq_num": "2001",
+                    "re_from_dt": "01-JUL-2026",
+                    "re_to_dt": "30-SEP-2026",
+                    "re_total_inc": None,
+                    "re_net_sale": "5000000",
+                    "re_net_profit": "500000",
+                    "re_diluted_eps": "5.25",
+                    "re_create_dt": "15-OCT-2026",
+                },
+            ],
+            "TCS": [
+                {
+                    "re_seq_num": "3001",
+                    "re_from_dt": "01-APR-2026",
+                    "re_to_dt": "30-JUN-2026",
+                    "re_total_inc": "4000000",
+                    "re_net_profit": "300000",
+                    "re_dilut_eps_for_cont_dic_opr": "10.5",
+                    "re_create_dt": "10-JUL-2026",
+                }
+            ],
+        },
+        shareholding={
+            "RELIANCE": [
+                {
+                    "symbol": "RELIANCE",
+                    "date": "30-SEP-2026",
+                    "pr_and_prgrp": "50.01",
+                    "public_val": "49.99",
+                },
+                {
+                    "symbol": "RELIANCE",
+                    "date": "30-JUN-2026",
+                    "pr_and_prgrp": "50.01",
+                    "public_val": "49.99",
+                },
+            ],
+            "TCS": [
+                {
+                    "symbol": "TCS",
+                    "date": "31-MAR-2026",
+                    "pr_and_prgrp": "71.77",
+                    "public_val": "28.23",
+                }
+            ],
+        },
+        announcements=[
+            {
+                "symbol": "RELIANCE",
+                "desc": "Updates",
+                "attchmntText": "Board meeting outcome",
+                "attchmntFile": "https://example.invalid/r.pdf",
+                "an_dt": "18-DEC-2026 10:00:00",
+            },
+            {
+                "symbol": "TCS",
+                "desc": "Result",
+                "attchmntText": "Financial results",
+                "attchmntFile": "https://example.invalid/t.pdf",
+                "an_dt": "19-DEC-2026 11:30:00",
+            },
+            {
+                "symbol": "UNKNOWN",
+                "desc": "Updates",
+                "attchmntText": "Ignored",
+                "an_dt": "18-DEC-2026 10:00:00",
+            },
+        ],
+        failing_results_symbols={"BADSYM"},
+    )
+    _, factory = _new_sqlite_factory(tmp_path)
+    _seed_instruments(
+        factory, ["NSE:RELIANCE", "NSE:TCS", "NSE:BADSYM"]
+    )
+    now = datetime(2026, 12, 24, 17, 0, tzinfo=IST)
+
+    first = run_fundamentals(
+        client=client,
+        session_factory=factory,
+        now=now,
+    )
+    assert first["status"] == "completed"
+    assert first["type"] == "fundamentals"
+    assert first["statement_periods"] == 3
+    assert first["shareholding"] == 3
+    assert first["announcements"] == 2
+    assert first["rows_affected"] == 8
+    assert first["from_date"] == "2026-11-24"
+    assert first["to_date"] == "2026-12-24"
+    assert first["source"] == "nse"
+    assert any("BADSYM" in warning for warning in first["warnings"])
+    assert client.announcement_calls == [
+        ("equities", date(2026, 11, 24), date(2026, 12, 24))
+    ]
+    assert ("shareholding", "BADSYM") not in client.fundamental_calls
+
+    state = _fundamentals_db_state(factory)
+    assert len(state["periods"]) == 3
+    reliance_periods = [
+        row
+        for row in state["periods"]
+        if row["instrument_id"] == "NSE:RELIANCE"
+    ]
+    standalone, consolidated = reliance_periods
+    assert standalone["period_type"] == "quarter"
+    assert standalone["basis"] == "standalone"
+    assert standalone["audited"] is False
+    assert standalone["period_end"] == date(2024, 12, 31)
+    assert standalone["as_of"] == date(2025, 1, 16)
+    assert standalone["revenue"] == Decimal("1314740000000.0000")
+    assert standalone["net_profit"] == Decimal("87210000000.0000")
+    assert standalone["diluted_eps"] == Decimal("6.4400")
+    assert standalone["operating_profit"] is None
+    assert consolidated["basis"] == "consolidated"
+    assert consolidated["audited"] is True
+    assert consolidated["revenue"] == Decimal("500000000000.0000")
+    assert consolidated["net_profit"] == Decimal("50000000000.0000")
+    assert consolidated["diluted_eps"] == Decimal("5.2500")
+    tcs_period = next(
+        row for row in state["periods"] if row["instrument_id"] == "NSE:TCS"
+    )
+    assert tcs_period["period_end"] == date(2026, 6, 30)
+    assert tcs_period["period_type"] == "quarter"
+    assert tcs_period["basis"] == "consolidated"
+    assert tcs_period["audited"] is False
+    assert tcs_period["as_of"] == date(2026, 7, 10)
+    assert tcs_period["revenue"] == Decimal("400000000000.0000")
+
+    assert len(state["shareholding"]) == 3
+    reliance_shares = [
+        row
+        for row in state["shareholding"]
+        if row["instrument_id"] == "NSE:RELIANCE"
+    ]
+    assert [row["quarter"] for row in reliance_shares] == [
+        "2026-Q2",
+        "2026-Q3",
+    ]
+    assert reliance_shares[1]["promoted_pct"] == Decimal("50.01")
+    assert reliance_shares[1]["public_pct"] == Decimal("49.99")
+    assert reliance_shares[1]["institutional_pct"] is None
+    assert reliance_shares[1]["promoted_holders"] is None
+    tcs_share = next(
+        row for row in state["shareholding"] if row["instrument_id"] == "NSE:TCS"
+    )
+    assert tcs_share["quarter"] == "2026-Q1"
+    assert tcs_share["promoted_pct"] == Decimal("71.77")
+    assert tcs_share["public_pct"] == Decimal("28.23")
+
+    assert len(state["announcements"]) == 2
+    reliance_announcement, tcs_announcement = state["announcements"]
+    assert reliance_announcement["instrument_id"] == "NSE:RELIANCE"
+    assert reliance_announcement["announcement_date"] == date(2026, 12, 18)
+    assert reliance_announcement["title"] == "Board meeting outcome"
+    assert reliance_announcement["content_type"] == "Updates"
+    assert reliance_announcement["link"] == "https://example.invalid/r.pdf"
+    assert reliance_announcement["source"] == "nse"
+    assert tcs_announcement["title"] == "Financial results"
+    assert state["ledger"][0]["run_type"] == "fundamentals"
+    assert state["ledger"][0]["status"] == "completed"
+    assert state["ledger"][0]["checksum"] == first["checksum"]
+    assert state["ledger"][0]["rows_affected"] == 8
+
+    second = run_fundamentals(
+        client=client,
+        session_factory=factory,
+        now=now,
+    )
+    assert second["status"] == "skipped"
+    assert second["rows_affected"] == 0
+    assert second["statement_periods"] == 0
+    assert second["shareholding"] == 0
+    assert second["announcements"] == 0
+    state = _fundamentals_db_state(factory)
+    assert len(state["periods"]) == 3
+    assert len(state["shareholding"]) == 3
+    assert len(state["announcements"]) == 2
+    assert [row["status"] for row in state["ledger"]] == [
+        "completed",
+        "skipped",
+    ]
+
+    client.announcements_payload.append(
+        {
+            "symbol": "TCS",
+            "desc": "Updates",
+            "attchmntText": "New announcement",
+            "attchmntFile": "https://example.invalid/t2.pdf",
+            "an_dt": "20-DEC-2026 09:00:00",
+        }
+    )
+    client.shareholding_payload["TCS"][0]["public_val"] = "28.24"
+    refreshed = run_fundamentals(
+        client=client,
+        session_factory=factory,
+        now=now,
+    )
+    assert refreshed["status"] == "completed"
+    assert refreshed["statement_periods"] == 3
+    assert refreshed["shareholding"] == 3
+    assert refreshed["announcements"] == 1
+    assert refreshed["rows_affected"] == 7
+    state = _fundamentals_db_state(factory)
+    assert len(state["announcements"]) == 3
+    tcs_share = next(
+        row for row in state["shareholding"] if row["instrument_id"] == "NSE:TCS"
+    )
+    assert tcs_share["public_pct"] == Decimal("28.24")
+    assert [row["status"] for row in state["ledger"]] == [
+        "completed",
+        "skipped",
+        "completed",
+    ]
+
+    forced = run_fundamentals(
+        client=client,
+        session_factory=factory,
+        now=now,
+        force=True,
+    )
+    assert forced["status"] == "completed"
+    assert forced["statement_periods"] == 3
+    assert forced["shareholding"] == 3
+    assert forced["announcements"] == 0
+    assert forced["rows_affected"] == 6
+    state = _fundamentals_db_state(factory)
+    assert len(state["announcements"]) == 3
+    assert [row["status"] for row in state["ledger"]] == [
+        "completed",
+        "skipped",
+        "completed",
+        "completed",
+    ]
+    assert verify_ledger(session_factory=factory) == {
+        "verified": True,
+        "runs": 4,
+    }
