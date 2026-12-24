@@ -92,6 +92,10 @@ class EodPrice(Base):
     volume: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, server_default="0"
     )
+    delivery_qty: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
+    delivery_percent: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(5, 2), nullable=True
+    )
     source: Mapped[str] = mapped_column(sa.Text, nullable=False)
     adjusted: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
@@ -107,6 +111,27 @@ class CorporateAction(Base):
     ex_date: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
     action_type: Mapped[str] = mapped_column(sa.Text, nullable=False)
     ratio: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
+
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "instrument_id",
+            "ex_date",
+            "action_type",
+            name="uq_corp_actions",
+        ),
+    )
+
+
+class SyncLedger(Base):
+    __tablename__ = "sync_ledger"
+    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    run_type: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+    run_at: Mapped[dt.datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    checksum: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    rows_affected: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
 
 
 class Fundamentals(Base):
@@ -188,7 +213,9 @@ class Shareholding(Base):
         sa.Integer, nullable=True
     )
     public_holders: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
-    promoted_pct: Mapped[Decimal | None] = mapped_column(sa.Numeric(5, 2), nullable=True)
+    promoted_pct: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(5, 2), nullable=True
+    )
     institutional_pct: Mapped[Decimal | None] = mapped_column(
         sa.Numeric(5, 2), nullable=True
     )
@@ -212,10 +239,18 @@ class StatementPeriods(Base):
     operating_profit: Mapped[Decimal | None] = mapped_column(
         sa.Numeric(18, 4), nullable=True
     )
-    net_profit: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
-    diluted_eps: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
-    total_equity: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
-    total_debt: Mapped[Decimal | None] = mapped_column(sa.Numeric(18, 4), nullable=True)
+    net_profit: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(18, 4), nullable=True
+    )
+    diluted_eps: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(18, 4), nullable=True
+    )
+    total_equity: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(18, 4), nullable=True
+    )
+    total_debt: Mapped[Decimal | None] = mapped_column(
+        sa.Numeric(18, 4), nullable=True
+    )
     as_of: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
 
     __table_args__ = (
