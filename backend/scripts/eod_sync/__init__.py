@@ -2,7 +2,8 @@
 
 Runs only outside live market hours (or with an explicit backfill date) and
 writes only to live storage tables: ``eod_prices``, ``corporate_actions``,
-``statement_periods``, ``shareholding``, ``announcements`` and ``sync_ledger``.
+``statement_periods``, ``shareholding``, ``announcements``,
+``index_constituents`` and ``sync_ledger``.
 Never touches ``md:ticks``, ``snap:*`` or ``candles_1m``.
 """
 
@@ -29,7 +30,7 @@ _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 if str(_BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(_BACKEND_ROOT))
 
-from sqlalchemy import func, select  # noqa: E402
+from sqlalchemy import delete, func, select  # noqa: E402
 from sqlalchemy.dialects.postgresql import insert as pg_insert  # noqa: E402
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
@@ -46,6 +47,7 @@ from app.db.models import (  # noqa: E402
     Announcements,
     CorporateAction,
     EodPrice,
+    IndexConstituents,
     Instrument,
     Shareholding,
     StatementPeriods,
@@ -162,6 +164,17 @@ class AnnouncementRecord:
     content_type: str | None
     link: str | None
     source: str
+
+
+@dataclass(frozen=True)
+class IndexConstituentRecord:
+    instrument_id: str
+    index_name: str
+    constituent_symbol: str
+    is_constituent: bool
+    added_at: str | None
+    removed_at: str | None
+    snapshot_date: date
 
 
 @dataclass(frozen=True)
@@ -931,6 +944,107 @@ def _fundamentals_checksum(
 
 
 # ---------------------------------------------------------------------------
+# Index constituents parsing and fetching
+
+
+@dataclass(frozen=True)
+class _IndexConstituentEntry:
+    symbol: str
+    is_constituent: bool = True
+
+
+def normalize_index_constituents(
+    raw_rows: Iterable[Mapping[str, Any]],
+    known_instruments: set[str] | None = None,
+    snapshot_date: date | None = None,
+) -> list[IndexConstituentRecord]:
+    """Parse NSE index-constituent rows into ``IndexConstituentRecord`` values.
+
+    Entries whose symbol matches the index name itself (the index header row)
+    are skipped. Unknown symbols (not in ``known_instruments``) are skipped
+    when ``known_instruments`` is supplied, mirroring corporate-action filtering.
+    """
+    if snapshot_date is None:
+        snapshot_date = date.today()
+    records: dict[tuple[str, str, str, date], IndexConstituentRecord] = {}
+    for raw in raw_rows:
+        if not isinstance(raw, Mapping):
+            continue
+        symbol = str(raw.get("symbol") or "").strip().upper()
+        if not symbol or not _SYMBOL_RE.fullmatch(symbol):
+            continue
+        instrument_id = f"NSE:{symbol}"
+        if (
+            known_instruments is not None
+            and instrument_id not in known_instruments
+        ):
+            continue
+        index_name = str(
+            raw.get("identifier") or raw.get("index") or ""
+        ).strip().upper()
+        if not index_name:
+            continue
+        key = (instrument_id, index_name, symbol, snapshot_date)
+        if key in records:
+            continue
+        records[key] = IndexConstituentRecord(
+            instrument_id=instrument_id,
+            index_name=index_name,
+            constituent_symbol=symbol,
+            is_constituent=True,
+            added_at=snapshot_date.isoformat(),
+            removed_at=None,
+            snapshot_date=snapshot_date,
+        )
+    return sorted(
+        records.values(),
+        key=lambda record: (record.index_name, record.constituent_symbol),
+    )
+
+
+def _fetch_index_constituents(
+    client: Any, index_name: str
+) -> list[Mapping[str, Any]]:
+    try:
+        raw = client.list_equity_stocks_by_index(index=index_name)
+    except Exception as exc:
+        raise EodSyncError(
+            f"failed to fetch NSE index constituents for {index_name}: {exc}"
+        ) from exc
+    if not isinstance(raw, Mapping):
+        raise EodSyncError(
+            f"NSE index constituents response for {index_name} was not an object"
+        )
+    return _mapping_items(raw.get("data"), f"index constituents for {index_name}")
+
+
+def _fetch_all_index_constituents(
+    client: Any, index_names: list[str]
+) -> dict[str, list[Mapping[str, Any]]]:
+    result: dict[str, list[Mapping[str, Any]]] = {}
+    for index_name in index_names:
+        result[index_name] = _fetch_index_constituents(client, index_name)
+    return result
+
+
+def _index_constituents_checksum(records: list[IndexConstituentRecord]) -> str:
+    payload = json.dumps(
+        [
+            {
+                "instrument_id": record.instrument_id,
+                "index_name": record.index_name,
+                "constituent_symbol": record.constituent_symbol,
+                "snapshot_date": record.snapshot_date.isoformat(),
+            }
+            for record in records
+        ],
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return _dataset_checksum(b"index_constituents", payload)
+
+
+# ---------------------------------------------------------------------------
 # NSE client and fetching
 
 
@@ -1309,6 +1423,32 @@ async def _insert_announcements(
         )
         await session.flush()
     return len(new_records)
+
+
+async def _replace_index_constituents(
+    session: AsyncSession,
+    index_name: str,
+    snapshot_date: date,
+    records: list[IndexConstituentRecord],
+) -> int:
+    """Replace all constituents for one index at one snapshot date.
+
+    Deletes existing rows for ``(index_name, snapshot_date)`` then inserts
+    the new snapshot so removed constituents are not left behind.
+    """
+    await session.execute(
+        delete(IndexConstituents).where(
+            IndexConstituents.index_name == index_name,
+            IndexConstituents.snapshot_date == snapshot_date,
+        )
+    )
+    if not records:
+        return 0
+    session.add_all(
+        [IndexConstituents(**asdict(record)) for record in records]
+    )
+    await session.flush()
+    return len(records)
 
 
 async def _latest_ledger_row(
@@ -1759,6 +1899,209 @@ def run_fundamentals(    # noqa: PLR0913
     return result
 
 
+def _resolve_index_constituents_params(
+    indices: list[str] | None,
+    snapshot_date: date | datetime | None,
+    local_now: datetime,
+) -> tuple[list[str], date]:
+    if indices is None:
+        indices = ["NIFTY 50"]
+    indices = sorted({index.strip() for index in indices if index.strip()})
+    if not indices:
+        raise EodSyncError("at least one index name is required")
+    if snapshot_date is not None:
+        snap_date = _coerce_date(snapshot_date, "snapshot_date")
+    else:
+        snap_date = _latest_closed_trading_date(local_now)
+    return indices, snap_date
+
+
+async def _fetch_index_constituent_raw(
+    known: dict[str, str],
+    client: Any | None,
+    folder: Path,
+    indices: list[str],
+) -> dict[str, list[Mapping[str, Any]]]:
+    if known:
+        if client is None:
+            with _open_nse_client(folder) as active_client:
+                return _fetch_all_index_constituents(active_client, indices)
+        return _fetch_all_index_constituents(client, indices)
+    return {index: [] for index in indices}
+
+
+async def _replace_index_snapshots(
+    session: AsyncSession,
+    raw_by_index: dict[str, list[Mapping[str, Any]]],
+    known: dict[str, str],
+    snap_date: date,
+) -> tuple[int, dict[str, int], list[IndexConstituentRecord]]:
+    total_rows = 0
+    per_index: dict[str, int] = {}
+    all_records: list[IndexConstituentRecord] = []
+    for index_name in sorted(raw_by_index):
+        raw_rows = raw_by_index.get(index_name, [])
+        records = normalize_index_constituents(
+            raw_rows, set(known.keys()), snap_date
+        )
+        records = [
+            record
+            for record in records
+            if record.constituent_symbol.upper() != index_name.upper()
+        ]
+        rows = await _replace_index_constituents(
+            session, index_name, snap_date, records
+        )
+        total_rows += rows
+        per_index[index_name] = rows
+        all_records.extend(records)
+    return total_rows, per_index, all_records
+
+
+async def _commit_index_constituents_run(  # noqa: PLR0913
+    session: AsyncSession,
+    *,
+    force: bool,
+    run_at: datetime,
+    checksum: str,
+    total_rows: int,
+    per_index: dict[str, int],
+    indices: list[str],
+    snap_date: date,
+    warnings: list[str],
+) -> tuple[dict[str, Any], list[str]]:
+    latest = await _latest_ledger_row(session, "index_constituents")
+    if (
+        not force
+        and latest is not None
+        and latest.status in {"completed", "skipped"}
+        and latest.checksum == checksum
+    ):
+        entries = await _add_ledger_entry(
+            session,
+            run_type="index_constituents",
+            run_at=run_at,
+            status="skipped",
+            checksum=checksum,
+            rows_affected=0,
+        )
+        await session.commit()
+        result = _base_result(
+            status="skipped",
+            run_type="index_constituents",
+            checksum=checksum,
+            rows_affected=0,
+            ledger_entries=entries,
+            run_at=run_at,
+        )
+        result.update(
+            indices=len(indices),
+            snapshot_date=snap_date.isoformat(),
+            rows_per_index=per_index,
+        )
+        return result, warnings
+    entries = await _add_ledger_entry(
+        session,
+        run_type="index_constituents",
+        run_at=run_at,
+        status="completed",
+        checksum=checksum,
+        rows_affected=total_rows,
+    )
+    await session.commit()
+    result = _base_result(
+        status="completed",
+        run_type="index_constituents",
+        checksum=checksum,
+        rows_affected=total_rows,
+        ledger_entries=entries,
+        run_at=run_at,
+    )
+    result.update(
+        indices=len(indices),
+        snapshot_date=snap_date.isoformat(),
+        rows_per_index=per_index,
+    )
+    return result, warnings
+
+
+def run_index_constituents(  # noqa: PLR0913
+    *,
+    force: bool = False,
+    indices: list[str] | None = None,
+    snapshot_date: date | datetime | None = None,
+    client: Any | None = None,
+    session_factory: SessionFactory | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Sync NSE point-in-time index constituent snapshots into ``index_constituents``.
+
+    Defaults to ``["NIFTY 50"]`` and the latest closed trading date as the
+    snapshot date. Each run replaces the snapshot for every requested index.
+    """
+    local_now = _normalize_now(now)
+    _assert_off_hours(local_now)
+    indices, snap_date = _resolve_index_constituents_params(
+        indices, snapshot_date, local_now
+    )
+    if session_factory is None:
+        _resolve_database_url()
+
+    run_at = local_now.astimezone(timezone.utc)
+
+    with tempfile.TemporaryDirectory(prefix="eod_sync_") as tmp:
+        folder = Path(tmp)
+
+        async def operation(
+            factory: SessionFactory,
+        ) -> tuple[dict[str, Any], list[str]]:
+            warnings: list[str] = []
+            async with factory() as session:
+                known = {
+                    str(instrument_id): str(symbol).strip().upper()
+                    for instrument_id, symbol in (
+                        await session.execute(
+                            select(Instrument.instrument_id, Instrument.symbol).where(
+                                Instrument.exchange == "NSE",
+                                Instrument.active.is_(True),
+                            )
+                        )
+                    ).all()
+                }
+            raw_by_index = await _fetch_index_constituent_raw(
+                known, client, folder, indices
+            )
+            checksum = None
+            total_rows = 0
+            per_index: dict[str, int] = {}
+            async with factory() as session:
+                total_rows, per_index, all_records = await _replace_index_snapshots(
+                    session, raw_by_index, known, snap_date
+                )
+                checksum = _index_constituents_checksum(all_records)
+                result, warnings = await _commit_index_constituents_run(
+                    session,
+                    force=force,
+                    run_at=run_at,
+                    checksum=checksum,
+                    total_rows=total_rows,
+                    per_index=per_index,
+                    indices=indices,
+                    snap_date=snap_date,
+                    warnings=warnings,
+                )
+            return result, warnings
+
+        result, warnings = asyncio.run(
+            _with_db(operation, session_factory)
+        )
+
+    result["source"] = SOURCE_NAME
+    if warnings:
+        result["warnings"] = warnings
+    return result
+
+
 def verify_ledger(
     *, session_factory: SessionFactory | None = None
 ) -> dict[str, Any]:
@@ -1798,11 +2141,13 @@ __all__ = [
     "EodPriceRecord",
     "EodSyncError",
     "FundamentalsPayload",
+    "IndexConstituentRecord",
     "ShareholdingRecord",
     "StatementPeriodRecord",
     "compute_config_checksum",
     "normalize_announcements",
     "normalize_corporate_actions",
+    "normalize_index_constituents",
     "normalize_shareholding",
     "normalize_statement_periods",
     "parse_bhavcopy_csv",
@@ -1811,5 +2156,6 @@ __all__ = [
     "run_corporate_actions",
     "run_eod_prices",
     "run_fundamentals",
+    "run_index_constituents",
     "verify_ledger",
 ]

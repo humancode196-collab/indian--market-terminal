@@ -27,6 +27,7 @@ from app.db.models import (
     Candle1m,
     CorporateAction,
     EodPrice,
+    IndexConstituents,
     Instrument,
     Shareholding,
     StatementPeriods,
@@ -37,6 +38,7 @@ from scripts.eod_sync import (
     EodSyncError,
     normalize_announcements,
     normalize_corporate_actions,
+    normalize_index_constituents,
     normalize_shareholding,
     normalize_statement_periods,
     parse_bhavcopy_csv,
@@ -45,6 +47,7 @@ from scripts.eod_sync import (
     run_corporate_actions,
     run_eod_prices,
     run_fundamentals,
+    run_index_constituents,
     verify_ledger,
 )
 
@@ -141,6 +144,7 @@ class FakeNseClient:
         shareholding: dict[str, list[dict[str, Any]]] | None = None,
         announcements: list[dict[str, Any]] | None = None,
         failing_results_symbols: set[str] | None = None,
+        index_constituents_payload: dict[str, list[dict[str, Any]]] | None = None,
     ) -> None:
         self.bhav = bhav
         self.delivery = delivery
@@ -153,9 +157,11 @@ class FakeNseClient:
         self.comparison = comparison or {}
         self.shareholding_payload = shareholding or {}
         self.announcements_payload = announcements or []
+        self.index_constituents_payload = index_constituents_payload or {}
         self.failing_results_symbols = failing_results_symbols or set()
         self.fundamental_calls: list[tuple[str, str]] = []
         self.announcement_calls: list[tuple[str, date | None, date | None]] = []
+        self.index_calls: list[str] = []
 
     def equity_bhavcopy(self, trade_date: date, folder: Path | None = None) -> Path:
         assert folder is not None
@@ -228,6 +234,12 @@ class FakeNseClient:
     ) -> list[dict[str, Any]]:
         self.announcement_calls.append((index, from_date, to_date))
         return self.announcements_payload
+
+    def list_equity_stocks_by_index(
+        self, index: str = "nifty 50"
+    ) -> dict[str, Any]:
+        self.index_calls.append(index)
+        return {"data": self.index_constituents_payload.get(index, [])}
 
 
 def _new_sqlite_factory(
@@ -430,6 +442,55 @@ def _fundamentals_db_state(
                         "source": row.source,
                     }
                     for row in announcements
+                ],
+                "ledger": [
+                    {
+                        "run_type": row.run_type,
+                        "status": row.status,
+                        "checksum": row.checksum,
+                        "rows_affected": row.rows_affected,
+                    }
+                    for row in ledger
+                ],
+            }
+
+    return asyncio.run(read())
+
+
+def _index_constituents_db_state(
+    factory: async_sessionmaker[AsyncSession],
+) -> dict[str, Any]:
+    async def read() -> dict[str, Any]:
+        async with factory() as session:
+            rows = list(
+                (
+                    await session.execute(
+                        select(IndexConstituents).order_by(
+                            IndexConstituents.index_name,
+                            IndexConstituents.constituent_symbol,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            ledger = list(
+                (await session.execute(select(SyncLedger).order_by(SyncLedger.id)))
+                .scalars()
+                .all()
+            )
+            return {
+                "constituents": [
+                    {
+                        "instrument_id": row.instrument_id,
+                        "index_name": row.index_name,
+                        "constituent_symbol": row.constituent_symbol,
+                        "is_constituent": row.is_constituent,
+                        "added_at": row.added_at,
+                        "removed_at": row.removed_at,
+                        "snapshot_date": row.snapshot_date,
+                    }
+                    for row in rows
                 ],
                 "ledger": [
                     {
@@ -786,6 +847,53 @@ def test_normalize_shareholding_and_announcements_filter_and_dedupe() -> None:
     assert tcs.link is None
 
 
+def test_normalize_index_constituents_filters_index_header_and_unknown() -> None:
+    raw = [
+        {
+            "symbol": "RELIANCE",
+            "identifier": "NIFTY 50",
+        },
+        {
+            "symbol": "TCS",
+            "identifier": "NIFTY 50",
+        },
+        {
+            "symbol": "NIFTY 50",
+            "identifier": "NIFTY 50",
+        },  # index header row - skipped
+        {
+            "symbol": "UNKNOWN",
+            "identifier": "NIFTY 50",
+        },
+        {
+            "symbol": "INFY",
+            "identifier": "NIFTY BANK",
+        },
+        {
+            "symbol": "BAD!",
+            "identifier": "NIFTY 50",
+        },  # invalid symbol - skipped
+    ]
+    records = normalize_index_constituents(
+        raw,
+        known_instruments={"NSE:RELIANCE", "NSE:TCS", "NSE:INFY"},
+        snapshot_date=date(2026, 12, 24),
+    )
+    assert len(records) == 3
+    symbols = {r.constituent_symbol for r in records}
+    assert symbols == {"RELIANCE", "TCS", "INFY"}
+    for record in records:
+        assert record.snapshot_date == date(2026, 12, 24)
+        assert record.added_at == "2026-12-24"
+        assert record.removed_at is None
+        assert record.is_constituent is True
+    nifty50 = [r for r in records if r.index_name == "NIFTY 50"]
+    assert len(nifty50) == 2
+    nifty_bank = [r for r in records if r.index_name == "NIFTY BANK"]
+    assert len(nifty_bank) == 1
+    assert nifty_bank[0].constituent_symbol == "INFY"
+
+
 # Guards and isolation
 
 
@@ -919,6 +1027,7 @@ def test_eod_sync_imports_no_core_processes_or_redis() -> None:
         "Announcements",
         "CorporateAction",
         "EodPrice",
+        "IndexConstituents",
         "Instrument",
         "Shareholding",
         "StatementPeriods",
@@ -1477,6 +1586,155 @@ def test_fundamentals_job_upserts_ledger_and_is_idempotent(
     assert forced["rows_affected"] == 6
     state = _fundamentals_db_state(factory)
     assert len(state["announcements"]) == 3
+    assert [row["status"] for row in state["ledger"]] == [
+        "completed",
+        "skipped",
+        "completed",
+        "completed",
+    ]
+    assert verify_ledger(session_factory=factory) == {
+        "verified": True,
+        "runs": 4,
+    }
+
+
+def test_index_constituents_job_replaces_snapshot_and_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    client = FakeNseClient(
+        index_constituents_payload={
+            "NIFTY 50": [
+                {"symbol": "RELIANCE", "identifier": "NIFTY 50"},
+                {"symbol": "TCS", "identifier": "NIFTY 50"},
+                {"symbol": "INFY", "identifier": "NIFTY 50"},
+                {"symbol": "NIFTY 50", "identifier": "NIFTY 50"},
+                {"symbol": "BAD!", "identifier": "NIFTY 50"},
+            ],
+            "NIFTY BANK": [
+                {"symbol": "HDFCBANK", "identifier": "NIFTY BANK"},
+                {"symbol": "ICICIBANK", "identifier": "NIFTY BANK"},
+            ],
+        }
+    )
+    _, factory = _new_sqlite_factory(tmp_path)
+    _seed_instruments(
+        factory,
+        [
+            "NSE:RELIANCE",
+            "NSE:TCS",
+            "NSE:INFY",
+            "NSE:HDFCBANK",
+            "NSE:ICICIBANK",
+        ],
+    )
+    now = datetime(2026, 12, 24, 17, 0, tzinfo=IST)
+
+    first = run_index_constituents(
+        indices=["NIFTY 50", "NIFTY BANK"],
+        snapshot_date=date(2026, 12, 24),
+        client=client,
+        session_factory=factory,
+        now=now,
+    )
+    assert first["status"] == "completed"
+    assert first["type"] == "index_constituents"
+    assert first["indices"] == 2
+    assert first["snapshot_date"] == "2026-12-24"
+    assert first["rows_per_index"] == {"NIFTY 50": 3, "NIFTY BANK": 2}
+    assert first["rows_affected"] == 5
+    assert first["source"] == "nse"
+    assert client.index_calls == ["NIFTY 50", "NIFTY BANK"]
+
+    state = _index_constituents_db_state(factory)
+    assert len(state["constituents"]) == 5
+    nifty50 = [
+        row for row in state["constituents"] if row["index_name"] == "NIFTY 50"
+    ]
+    assert [row["constituent_symbol"] for row in nifty50] == ["INFY", "RELIANCE", "TCS"]
+    assert all(row["is_constituent"] for row in nifty50)
+    assert all(row["snapshot_date"] == date(2026, 12, 24) for row in nifty50)
+    assert all(row["added_at"] == "2026-12-24" for row in nifty50)
+    assert all(row["removed_at"] is None for row in nifty50)
+    assert state["ledger"][0]["run_type"] == "index_constituents"
+    assert state["ledger"][0]["status"] == "completed"
+    assert state["ledger"][0]["checksum"] == first["checksum"]
+    assert state["ledger"][0]["rows_affected"] == 5
+
+    # Idempotent rerun: same data -> skipped
+    second = run_index_constituents(
+        indices=["NIFTY 50", "NIFTY BANK"],
+        snapshot_date=date(2026, 12, 24),
+        client=client,
+        session_factory=factory,
+        now=now,
+    )
+    assert second["status"] == "skipped"
+    assert second["rows_affected"] == 0
+    state = _index_constituents_db_state(factory)
+    assert len(state["constituents"]) == 5
+    assert [row["status"] for row in state["ledger"]] == [
+        "completed",
+        "skipped",
+    ]
+
+    # New snapshot date for NIFTY 50 with a removed constituent
+    client.index_constituents_payload["NIFTY 50"] = [
+        {"symbol": "RELIANCE", "identifier": "NIFTY 50"},
+        {"symbol": "TCS", "identifier": "NIFTY 50"},
+    ]
+    refreshed = run_index_constituents(
+        indices=["NIFTY 50", "NIFTY BANK"],
+        snapshot_date=date(2026, 12, 25),
+        client=client,
+        session_factory=factory,
+        now=now,
+    )
+    assert refreshed["status"] == "completed"
+    assert refreshed["rows_per_index"] == {"NIFTY 50": 2, "NIFTY BANK": 2}
+    assert refreshed["rows_affected"] == 4
+    state = _index_constituents_db_state(factory)
+    # NIFTY 50 at 2026-12-24 still has 3 rows; NIFTY 50 at 2026-12-25 has 2
+    nifty50_24 = [
+        row
+        for row in state["constituents"]
+        if row["index_name"] == "NIFTY 50"
+        and row["snapshot_date"] == date(2026, 12, 24)
+    ]
+    nifty50_25 = [
+        row
+        for row in state["constituents"]
+        if row["index_name"] == "NIFTY 50"
+        and row["snapshot_date"] == date(2026, 12, 25)
+    ]
+    assert len(nifty50_24) == 3
+    assert len(nifty50_25) == 2
+    assert [row["constituent_symbol"] for row in nifty50_25] == ["RELIANCE", "TCS"]
+    assert [row["status"] for row in state["ledger"]] == [
+        "completed",
+        "skipped",
+        "completed",
+    ]
+
+    # Force rerun on same date+indices replaces snapshot again
+    forced = run_index_constituents(
+        indices=["NIFTY 50"],
+        snapshot_date=date(2026, 12, 24),
+        client=client,
+        session_factory=factory,
+        now=now,
+        force=True,
+    )
+    assert forced["status"] == "completed"
+    assert forced["rows_per_index"] == {"NIFTY 50": 2}
+    assert forced["rows_affected"] == 2
+    state = _index_constituents_db_state(factory)
+    nifty50_24 = [
+        row
+        for row in state["constituents"]
+        if row["index_name"] == "NIFTY 50"
+        and row["snapshot_date"] == date(2026, 12, 24)
+    ]
+    assert len(nifty50_24) == 2  # INFY removed by force rerun
     assert [row["status"] for row in state["ledger"]] == [
         "completed",
         "skipped",

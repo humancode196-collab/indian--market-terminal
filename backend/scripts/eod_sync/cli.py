@@ -9,6 +9,7 @@ Commands:
     run-eod                 : Sync official NSE daily bars (+ delivery data)
     run-ca                  : Sync NSE splits, bonuses, and dividends
     run-fundamentals        : Sync NSE results, shareholding, announcements
+    run-indices             : Sync NSE index constituent snapshots
     checksum                : Compute and display config fingerprint
 """
 
@@ -30,6 +31,7 @@ from scripts.eod_sync import (  # noqa: E402
     run_corporate_actions,
     run_eod_prices,
     run_fundamentals,
+    run_index_constituents,
     verify_ledger,
 )
 
@@ -69,6 +71,10 @@ def _print_run_result(result: dict[str, object]) -> None:
         print(f"Statement periods: {result['statement_periods']}")
         print(f"Shareholding rows: {result['shareholding']}")
         print(f"Announcements inserted: {result['announcements']}")
+    if "indices" in result:
+        print(f"Indices: {result['indices']}")
+        print(f"Snapshot date: {result['snapshot_date']}")
+        print(f"Rows per index: {result['rows_per_index']}")
     warnings = result.get("warnings")
     if isinstance(warnings, list):
         for warning in warnings:
@@ -119,6 +125,23 @@ def main(argv: list[str] | None = None) -> None:
         help="Announcement window end (YYYY-MM-DD)",
     )
 
+    p_run_indices = sub.add_parser(
+        "run-indices",
+        help="Sync NSE index constituent snapshots",
+    )
+    _add_force(p_run_indices)
+    p_run_indices.add_argument(
+        "--indices",
+        type=lambda value: [item.strip() for item in value.split(",")],
+        default=["NIFTY 50"],
+        help="Comma-separated index names (default: NIFTY 50)",
+    )
+    p_run_indices.add_argument(
+        "--snapshot-date",
+        type=_iso_date,
+        help="Snapshot date (YYYY-MM-DD); defaults to latest closed trading date",
+    )
+
     sub.add_parser("checksum", help="Compute and display config fingerprint")
 
     args = parser.parse_args(argv)
@@ -152,6 +175,14 @@ def main(argv: list[str] | None = None) -> None:
                 force=args.force,
                 from_date=args.from_date,
                 to_date=args.to_date,
+            )
+            _print_run_result(result)
+
+        elif args.command == "run-indices":
+            result = run_index_constituents(
+                force=args.force,
+                indices=args.indices,
+                snapshot_date=args.snapshot_date,
             )
             _print_run_result(result)
 
