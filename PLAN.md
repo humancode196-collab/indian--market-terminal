@@ -56,17 +56,10 @@ land in M5.**
   smoke, existing M1–M5 checks remain green.
 
 ### M7 — DES/EQS Real Data via Off-Hours EOD Sync
-- Extend `eod_sync` with `nse` primary jobs for fundamentals (quarterly
-  results, shareholding, announcements) and point-in-time index constituent
-  snapshots; optional `jugaad-data` / `BseIndiaApi` companions; replace
-  synthetic DES fixtures only when sync data exists, keep fixture fallback with
-  `SAMPLE DATA` badge otherwise.
-- Alembic migrations for statement periods/delivery fields/shareholding/
-  announcements/index constituents/sync ledger (as needed by the repositories).
-- `DES` company profile + 8Q table, `EQS` virtualized screener with live
-  `change_min`/`change_max` filters; missing values render `—`.
-- Gate: `pe_ttm` split-adjusted, consolidated/standalone separation, missing
-  values `—`, live screener filters; no synthetic live data.
+- `eod_sync` extended with `nse` primary jobs for `eod_prices`, `corporate_actions`, fundamentals (quarterly results, shareholding, announcements), and point-in-time index constituent snapshots; all jobs run off-hours only with DB-backed SHA-256 `sync_ledger` and idempotent upserts.
+- Alembic migrations for statement periods/delivery fields/shareholding/announcements/index constituents/sync ledger already applied (migrations 0003, 0004).
+- `DES` company profile + 8Q table, `EQS` virtualized screener with live `change_min`/`change_max` filters; missing values render `—`.
+- Gate: `pe_ttm` split-adjusted, consolidated/standalone separation, missing values `—`, live screener filters; no synthetic live data.
 
 ### M8 — Live Providers (Upstox Primary, Angel One Optional)
 - Extend `MarketDataProvider` with `provider_instruments()` mapping broker

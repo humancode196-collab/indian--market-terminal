@@ -94,9 +94,10 @@ multiple adapters can store tokens for the same canonical instrument.
   within its covered range through `2026-12-31`.
 - Muhurat sessions are special sessions in the local override file and are
   never inferred from `XBOM`.
-- `data/nse_holidays_2027.json` starts as an unverified template
-  (`covered_years: []`, `status: "template"`). Dates must be populated from
-  official NSE circulars before 2027 is added to `covered_years`.
+- `data/nse_holidays_2027.json` is verified from NSE circular 179/2026 dated
+  2026-12-22 (`status: "verified"`, `covered_years: [2027]`, 10 weekday trading
+  holidays). Muhurat Trading timings for 2027-10-29 are not yet notified by NSE
+  and remain unloaded.
 - Override file schema:
 
 ```json
