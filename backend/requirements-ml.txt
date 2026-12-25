@@ -1,10 +1,11 @@
 # ML forecast isolated dependencies (Kronos + PyTorch)
 # Installed in separate ml_forecast venv/container — NEVER in core processes.
+# All pins are exact (no ^/~) and hash-locked. Hashes verified against PyPI.
 
 # PyTorch CPU wheel (no CUDA) — exact pin
+# Wheel: torch-2.7.0-cp312-cp312-manylinux_2_28_x86_64.whl (PyPI)
 torch==2.7.0 \
-    --hash=sha256:placeholder \
-    --hash=sha256:placeholder
+    --hash=sha256:15aab3e31c16feb12ae0a88dba3434a458874636f360c567caa6a91f6bfba481
 
 # Kronos tokenizer + model (NeoQuasar on Hugging Face)
 # Installed directly from Hugging Face hub via pip (no PyPI wheel)
@@ -16,13 +17,13 @@ redis==8.2.0 \
     --hash=sha256:58b1493d83ba8f0e3ffe6bd781194ca5c01c91267ae03d29c1087b0b3c7d79c9
 
 # Time series + statistics
+# Wheel: numpy-2.2.4-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (PyPI)
 numpy==2.2.4 \
-    --hash=sha256:placeholder \
-    --hash=sha256:placeholder
+    --hash=sha256:4f92084defa704deadd4e0a5ab1dc52d8ac9e8a8ef617f3fbb853e79b0ea3592
 
+# Wheel: pandas-2.3.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (PyPI)
 pandas==2.3.0 \
-    --hash=sha256:placeholder \
-    --hash=sha256:placeholder
+    --hash=sha256:ba24af48643b12ffe49b27065d3babd52702d95ab70f50e1b34f71ca703e2c0d
 
 python-dateutil==2.9.0.post0 \
     --hash=sha256:17526e7ef3870364452dd7f477e9530790a2d24f17427058d29e0de0007dc2f \
