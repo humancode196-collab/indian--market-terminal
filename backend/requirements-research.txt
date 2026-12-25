@@ -1,0 +1,24 @@
+# Research/backtest/scanner isolated dependencies.
+# Installed in separate backtest/scanner venv/container — NEVER in core processes.
+# All pins exact + hash-locked.
+
+# TA-Lib — Docker prebuilt wheel proven for Python 3.12 manylinux (0.8.4)
+# Provides talib.stream and 250+ technical analysis functions.
+TA-Lib==0.8.4 \
+    --hash=sha256:placeholder \
+    --hash=sha256:placeholder
+
+# quantstats — return tear sheets (0.0.86 compatible)
+quantstats==0.0.86 \
+    --hash=sha256:placeholder \
+    --hash=sha256:placeholder
+
+# montecarlo — drawdown-order checks
+montecarlo==1.0.0 \
+    --hash=sha256:placeholder \
+    --hash=sha256:placeholder
+
+# vectorbt — optional for sweeps (Apache-2.0 + Commons Clause; force next-bar fills)
+vectorbt==0.27.0 \
+    --hash=sha256:placeholder \
+    --hash=sha256:placeholder

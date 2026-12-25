@@ -11,6 +11,8 @@ import { isStale, useQuoteStore } from '../data/quoteStore'
 import { marketWs } from '../data/wsClient'
 import { WatchlistPanel } from '../modules/watchlist/WatchlistPanel'
 import { WeiPanel } from '../modules/wei/WeiPanel'
+import { ScannerPanel } from '../modules/scanner/ScannerPanel'
+import { BacktestPanel } from '../modules/backtest/BacktestPanel'
 import { CommandBar } from './CommandBar'
 import { type ModuleFunction, type ParsedCommand } from './commandParser'
 import { clearDockLayout, loadDockLayout, saveDockLayout } from './dockLayout'
@@ -49,6 +51,20 @@ const PANEL_COMPONENTS: Record<
     return (
       <PanelFrame panelId={props.api.id}>
         <WatchlistPanel initialInstrumentId={instrumentId} />
+      </PanelFrame>
+    )
+  },
+  scanner: function ScannerDockPanel(props: IDockviewPanelProps) {
+    return (
+      <PanelFrame panelId={props.api.id}>
+        <ScannerPanel />
+      </PanelFrame>
+    )
+  },
+  backtest: function BacktestDockPanel(props: IDockviewPanelProps) {
+    return (
+      <PanelFrame panelId={props.api.id}>
+        <BacktestPanel />
       </PanelFrame>
     )
   },
@@ -94,6 +110,8 @@ function PanelFrame({
 const IMPLEMENTED_FUNCTIONS: Partial<Record<ModuleFunction, string>> = {
   WEI: 'wei',
   WATCHLIST: 'watchlist',
+  SCANNER: 'scanner',
+  BACKTEST: 'backtest',
 }
 
 function panelTarget(command: ParsedCommand): {
@@ -107,6 +125,12 @@ function panelTarget(command: ParsedCommand): {
     }
     if (command.function === 'WATCHLIST') {
       return { id: 'watchlist', component: 'watchlist', title: 'Watchlist' }
+    }
+    if (command.function === 'SCANNER') {
+      return { id: 'scanner', component: 'scanner', title: 'Scanners' }
+    }
+    if (command.function === 'BACKTEST') {
+      return { id: 'backtest', component: 'backtest', title: 'Backtest' }
     }
     return null
   }
@@ -183,6 +207,18 @@ export function TerminalShell() {
       component: 'watchlist',
       title: 'Watchlist',
       position: { referencePanel: 'wei', direction: 'right' },
+    })
+    api.addPanel({
+      id: 'scanner',
+      component: 'scanner',
+      title: 'Scanners',
+      position: { referencePanel: 'watchlist', direction: 'right' },
+    })
+    api.addPanel({
+      id: 'backtest',
+      component: 'backtest',
+      title: 'Backtest',
+      position: { referencePanel: 'scanner', direction: 'below' },
     })
     persistLayout(api)
   }

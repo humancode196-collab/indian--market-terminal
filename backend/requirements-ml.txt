@@ -1,0 +1,34 @@
+# ML forecast isolated dependencies (Kronos + PyTorch)
+# Installed in separate ml_forecast venv/container — NEVER in core processes.
+
+# PyTorch CPU wheel (no CUDA) — exact pin
+torch==2.7.0 \
+    --hash=sha256:placeholder \
+    --hash=sha256:placeholder
+
+# Kronos tokenizer + model (NeoQuasar on Hugging Face)
+# Installed directly from Hugging Face hub via pip (no PyPI wheel)
+# neoquasar/kronos-tokenizer-base, neoquasar/kronos-base, neoquasar/kronos-small
+
+# Redis job queue + response cache
+redis==8.2.0 \
+    --hash=sha256:4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7 \
+    --hash=sha256:58b1493d83ba8f0e3ffe6bd781194ca5c01c91267ae03d29c1087b0b3c7d79c9
+
+# Time series + statistics
+numpy==2.2.4 \
+    --hash=sha256:placeholder \
+    --hash=sha256:placeholder
+
+pandas==2.3.0 \
+    --hash=sha256:placeholder \
+    --hash=sha256:placeholder
+
+python-dateutil==2.9.0.post0 \
+    --hash=sha256:17526e7ef3870364452dd7f477e9530790a2d24f17427058d29e0de0007dc2f \
+    --hash=sha256:5d5f83e86b8e287e4145ef66b59dfea7e8cfe328195e5b563e590e9e9d0a4041
+
+# Exchange calendar (shared with core, but pinned here too)
+exchange-calendars==4.13.4 \
+    --hash=sha256:81527406b14087b12d0b72b4ffed2c2a523e549aadee1f69ee9c41cefd8c1bbd \
+    --hash=sha256:bab833c4f9c4fc8c31506d32741c2855be6413ea639d6a65bb3308b84bc4fd10

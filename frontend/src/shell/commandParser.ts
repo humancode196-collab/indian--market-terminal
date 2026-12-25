@@ -4,6 +4,8 @@ export const MODULE_FUNCTIONS = [
   'GP',
   'DES',
   'EQS',
+  'SCANNER',
+  'BACKTEST',
 ] as const
 
 export type ModuleFunction = (typeof MODULE_FUNCTIONS)[number]

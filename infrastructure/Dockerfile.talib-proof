@@ -1,0 +1,27 @@
+# TA-Lib Python wheel proof — tests if prebuilt wheel exists for Python 3.12
+FROM python:3.12-slim
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+# Install build tools to compile TA-Lib C library from source
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        wget \
+        build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Download and build TA-Lib C library (needed by TA-Lib wrapper)
+RUN wget -q https://prdownloads.sourceforge.net/ta-lib/ta-lib-0.4.0-src.tar.gz -O /tmp/ta-lib.tar.gz && \
+    tar -xzf /tmp/ta-lib.tar.gz -C /tmp && \
+    cd /tmp/ta-lib && \
+    ./configure --prefix=/usr && \
+    make && \
+    make install && \
+    ldconfig && \
+    rm -rf /tmp/ta-lib /tmp/ta-lib.tar.gz
+
+# Attempt pip install TA-Lib — check if prebuilt wheel is available
+RUN pip install TA-Lib 2>&1 | tee /tmp/talib-install.log
+
+# Verify import works
+RUN python -c "import talib; print('ta-lib version:', talib.__version__); print('Functions:', len(talib.get_functions()))"

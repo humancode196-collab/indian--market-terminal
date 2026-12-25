@@ -16,6 +16,8 @@ const FUNCTION_HINTS: Record<ModuleFunction, string> = {
   GP: 'Chart',
   DES: 'Company profile',
   EQS: 'Screener',
+  SCANNER: 'Intraday Scanners',
+  BACKTEST: 'Backtest',
 }
 
 interface Suggestion {
