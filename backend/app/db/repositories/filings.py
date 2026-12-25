@@ -9,8 +9,8 @@ from datetime import date
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.engine import AsyncSessionLocal
 from app.db.models import NewsFilings
 
 
@@ -31,7 +31,7 @@ async def get_news_filings(
         stmt = stmt.where(NewsFilings.published_date <= to_date)
     stmt = stmt.limit(limit)
 
-    async with AsyncSession() as session:
+    async with AsyncSessionLocal() as session:
         result = await session.execute(stmt)
         rows = result.scalars().all()
         return [

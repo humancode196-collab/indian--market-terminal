@@ -14,7 +14,7 @@ Rules (frontend/AGENTS.md):
 */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { createChart, IChartApi, ISeriesApi, UTCTimestamp, HistogramData } from 'lightweight-charts'
+import { createChart, HistogramSeries, IChartApi, ISeriesApi, UTCTimestamp, HistogramData } from 'lightweight-charts'
 import { formatInr, formatSigned, toNumber, MISSING } from '../../lib/format'
 import { getHistory } from '../../data/rest'
 
@@ -322,14 +322,14 @@ export const BacktestPanel: React.FC = () => {
       },
     })
 
-    const equitySeries = chartApi.addSeries({
+    const equitySeries = chartApi.addSeries(HistogramSeries, {
       color: '#2196F3',
       priceFormat: {
         type: 'price',
         precision: 2,
         minMove: 0.01,
       },
-    } as any) as ISeriesApi<"Histogram">
+    })
 
     chartApiRef.current = chartApi
     equitySeriesRef.current = equitySeries
