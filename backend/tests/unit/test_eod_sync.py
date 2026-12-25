@@ -36,9 +36,12 @@ from app.db.models import (
 from scripts import eod_sync
 from scripts.eod_sync import (
     EodSyncError,
+    NewsFilingsRecord,
+    _news_filings_checksum,
     normalize_announcements,
     normalize_corporate_actions,
     normalize_index_constituents,
+    normalize_news_filings,
     normalize_shareholding,
     normalize_statement_periods,
     parse_bhavcopy_csv,
@@ -48,6 +51,7 @@ from scripts.eod_sync import (
     run_eod_prices,
     run_fundamentals,
     run_index_constituents,
+    run_news_filings,
     verify_ledger,
 )
 
@@ -1029,6 +1033,7 @@ def test_eod_sync_imports_no_core_processes_or_redis() -> None:
         "EodPrice",
         "IndexConstituents",
         "Instrument",
+        "NewsFilings",
         "Shareholding",
         "StatementPeriods",
         "SyncLedger",
@@ -1745,3 +1750,155 @@ def test_index_constituents_job_replaces_snapshot_and_is_idempotent(
         "verified": True,
         "runs": 4,
     }
+
+
+# ---------------------------------------------------------------------------
+# News / filings unit tests
+
+
+def test_normalize_news_filings_press_releases_and_circulars() -> None:
+    rows = [
+        {
+            "headline": "NSE circular on trading holidays",
+            "publish_date": "2026-12-22",
+            "link": "https://nseindia.com/circulars/123",
+            "content_type": "circular",
+            "category": "CMLS",
+            "source": "nse",
+        },
+        {
+            "title": "Press release: new listing",
+            "date": "2026-12-23",
+            "url": "https://nseindia.com/press/456",
+            "type": "press_release",
+            "dept_code": "IPO",
+            "source": "nse",
+        },
+        {
+            "headline": "NSE circular on trading holidays",
+            "dt": "2026-12-22",
+            "file": "https://nseindia.com/circulars/123",
+            "source": "nse",
+        },
+        {
+            "headline": "",
+            "publish_date": "2026-12-24",
+            "source": "nse",
+        },
+    ]
+    records = normalize_news_filings(rows)
+    assert len(records) == 2  # duplicate + empty headline skipped
+    assert records[0].headline == "NSE circular on trading holidays"
+    assert records[0].published_date == date(2026, 12, 22)
+    assert records[0].category == "CMLS"
+    assert records[1].headline == "Press release: new listing"
+    assert records[1].published_date == date(2026, 12, 23)
+    assert records[1].category == "IPO"
+
+
+def test_normalize_news_filings_skips_invalid_rows() -> None:
+    records = normalize_news_filings(
+        [
+            {},  # no headline, no date
+            {"headline": "No date"},  # no date
+            {"publish_date": "not-a-date", "headline": "Bad date"},  # bad date
+        ]
+    )
+    assert records == []
+
+
+def test_news_filings_checksum_deterministic() -> None:
+    records = [
+        NewsFilingsRecord(
+            headline="Test headline",
+            content_type="circular",
+            link="https://example.com/1",
+            source="nse",
+            published_date=date(2026, 12, 22),
+            category="CMLS",
+        )
+    ]
+    h1 = _news_filings_checksum(records)
+    h2 = _news_filings_checksum(records)
+    assert h1 == h2
+    assert len(h1) == 64
+
+
+def test_run_news_filings_off_hours_with_mock_client(tmp_path: Path) -> None:
+    class FakeClient:
+        def press_releases(self, from_date, to_date):
+            return {
+                "data": [
+                    {
+                        "headline": "Test press release",
+                        "date": "2026-12-23",
+                        "link": "https://example.com/pr1",
+                        "type": "press_release",
+                        "source": "nse",
+                    }
+                ]
+            }
+
+        def circulars(self, subject, dept_code, from_date, to_date):
+            return {
+                "data": [
+                    {
+                        "headline": "Test circular",
+                        "publish_date": "2026-12-22",
+                        "link": "https://example.com/circ1",
+                        "content_type": "circular",
+                        "category": "CMLS",
+                        "source": "nse",
+                    }
+                ]
+            }
+
+    client = FakeClient()
+    _, factory = _new_sqlite_factory(tmp_path)
+    now = datetime(2026, 12, 24, 17, 0, tzinfo=IST)
+
+    first = run_news_filings(
+        from_date=date(2026, 12, 20),
+        to_date=date(2026, 12, 24),
+        client=client,
+        session_factory=factory,
+        now=now,
+    )
+    assert first["status"] == "completed"
+    assert first["rows_affected"] == 2
+    assert first["from_date"] == "2026-12-20"
+    assert first["to_date"] == "2026-12-24"
+
+    # Same checksum -> skipped on rerun
+    second = run_news_filings(
+        from_date=date(2026, 12, 20),
+        to_date=date(2026, 12, 24),
+        client=client,
+        session_factory=factory,
+        now=now,
+    )
+    assert second["status"] == "skipped"
+    assert second["rows_affected"] == 0
+
+    # Force rerun replaces
+    forced = run_news_filings(
+        from_date=date(2026, 12, 20),
+        to_date=date(2026, 12, 24),
+        client=client,
+        session_factory=factory,
+        now=now,
+        force=True,
+    )
+    assert forced["status"] == "completed"
+    assert forced["rows_affected"] == 2
+
+
+def test_run_news_filings_rejects_market_hours(tmp_path: Path) -> None:
+    _, factory = _new_sqlite_factory(tmp_path)
+    now = datetime(2026, 12, 24, 10, 30, tzinfo=IST)  # 10:30 IST
+    with pytest.raises(EodSyncError):
+        run_news_filings(
+            client=None,
+            session_factory=factory,
+            now=now,
+        )

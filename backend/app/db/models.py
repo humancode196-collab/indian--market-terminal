@@ -202,6 +202,25 @@ class Announcements(Base):
     __table_args__ = (sa.Index("ix_announcements_instrument", "instrument_id"),)
 
 
+class NewsFilings(Base):
+    __tablename__ = "news_filings"
+    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    headline: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    content_type: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    link: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    source: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    published_date: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
+    category: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "headline", "published_date", "source",
+            name="uq_news_filings",
+        ),
+        sa.Index("ix_news_filings_published", "published_date"),
+    )
+
+
 class Shareholding(Base):
     __tablename__ = "shareholding"
     id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)

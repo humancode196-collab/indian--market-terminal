@@ -13,6 +13,7 @@ import { WatchlistPanel } from '../modules/watchlist/WatchlistPanel'
 import { WeiPanel } from '../modules/wei/WeiPanel'
 import { ScannerPanel } from '../modules/scanner/ScannerPanel'
 import { BacktestPanel } from '../modules/backtest/BacktestPanel'
+import { FilingsPanel } from '../modules/filings/FilingsPanel'
 import { CommandBar } from './CommandBar'
 import { type ModuleFunction, type ParsedCommand } from './commandParser'
 import { clearDockLayout, loadDockLayout, saveDockLayout } from './dockLayout'
@@ -68,6 +69,13 @@ const PANEL_COMPONENTS: Record<
       </PanelFrame>
     )
   },
+  filings: function FilingsDockPanel(props: IDockviewPanelProps) {
+    return (
+      <PanelFrame panelId={props.api.id}>
+        <FilingsPanel />
+      </PanelFrame>
+    )
+  },
 }
 
 function PanelFrame({
@@ -112,6 +120,7 @@ const IMPLEMENTED_FUNCTIONS: Partial<Record<ModuleFunction, string>> = {
   WATCHLIST: 'watchlist',
   SCANNER: 'scanner',
   BACKTEST: 'backtest',
+  FILINGS: 'filings',
 }
 
 function panelTarget(command: ParsedCommand): {
@@ -131,6 +140,9 @@ function panelTarget(command: ParsedCommand): {
     }
     if (command.function === 'BACKTEST') {
       return { id: 'backtest', component: 'backtest', title: 'Backtest' }
+    }
+    if (command.function === 'FILINGS') {
+      return { id: 'filings', component: 'filings', title: 'News & Filings' }
     }
     return null
   }
@@ -219,6 +231,12 @@ export function TerminalShell() {
       component: 'backtest',
       title: 'Backtest',
       position: { referencePanel: 'scanner', direction: 'below' },
+    })
+    api.addPanel({
+      id: 'filings',
+      component: 'filings',
+      title: 'News & Filings',
+      position: { referencePanel: 'backtest', direction: 'below' },
     })
     persistLayout(api)
   }

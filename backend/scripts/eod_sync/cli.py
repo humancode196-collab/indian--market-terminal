@@ -35,6 +35,7 @@ from scripts.eod_sync import (  # noqa: E402
     run_fundamentals,
     run_index_constituents,
     run_load_instruments,
+    run_news_filings,
     verify_ledger,
 )
 
@@ -161,6 +162,29 @@ def _add_run_instruments_parser(sub: Any) -> None:
     )
 
 
+def _add_run_filings_parser(sub: Any) -> None:
+    p = sub.add_parser(
+        "run-filings",
+        help="Sync NSE press releases and circulars",
+    )
+    _add_force(p)
+    p.add_argument(
+        "--from-date",
+        type=_iso_date,
+        help="Window start (YYYY-MM-DD)",
+    )
+    p.add_argument(
+        "--to-date",
+        type=_iso_date,
+        help="Window end (YYYY-MM-DD)",
+    )
+    p.add_argument(
+        "--dept-code",
+        type=str,
+        help="Optional NSE department code filter for circulars",
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Off-hours NSE EOD sync")
     sub = parser.add_subparsers(dest="command")
@@ -172,6 +196,7 @@ def main(argv: list[str] | None = None) -> None:
     _add_run_fundamentals_parser(sub)
     _add_run_indices_parser(sub)
     _add_run_instruments_parser(sub)
+    _add_run_filings_parser(sub)
 
     sub.add_parser("checksum", help="Compute and display config fingerprint")
 
@@ -221,6 +246,15 @@ def main(argv: list[str] | None = None) -> None:
             result = run_load_instruments(
                 force=args.force,
                 indices=args.indices,
+            )
+            _print_run_result(result)
+
+        elif args.command == "run-filings":
+            result = run_news_filings(
+                force=args.force,
+                from_date=args.from_date,
+                to_date=args.to_date,
+                dept_code=args.dept_code,
             )
             _print_run_result(result)
 

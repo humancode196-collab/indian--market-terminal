@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import health, history, instruments, watchlists, ws
+from app.api.routes import filings, health, history, instruments, watchlists, ws
 from app.api.ws_hub import WSHub
 from app.core.settings import settings
 
@@ -47,6 +47,7 @@ def create_app(hub: WSHub | None = None) -> FastAPI:
     api_v1.include_router(instruments.router)
     api_v1.include_router(history.router)
     api_v1.include_router(watchlists.router)
+    api_v1.include_router(filings.router)
     application.include_router(api_v1)
 
     # Legacy root health paths kept for existing scripts/checks.

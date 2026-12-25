@@ -6,6 +6,7 @@ export const MODULE_FUNCTIONS = [
   'EQS',
   'SCANNER',
   'BACKTEST',
+  'FILINGS',
 ] as const
 
 export type ModuleFunction = (typeof MODULE_FUNCTIONS)[number]

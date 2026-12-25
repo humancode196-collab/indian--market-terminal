@@ -306,6 +306,38 @@ export interface ScreenerQuery {
   min_market_cap?: number
 }
 
+export const FilingsItemSchema = z.object({
+  headline: z.string(),
+  content_type: z.string().nullable(),
+  link: z.string().nullable(),
+  source: z.string(),
+  published_date: z.string(),
+  category: z.string().nullable(),
+})
+
+export type FilingsItem = z.infer<typeof FilingsItemSchema>
+
+const FilingsResponseSchema = z.object({
+  items: z.array(FilingsItemSchema),
+  count: z.number().int(),
+  as_of: z.string(),
+})
+
+export async function getFilings(
+  query: { from_date?: string; to_date?: string; limit?: number } = {},
+): Promise<FilingsItem[]> {
+  const search = buildQuery({
+    from_date: query.from_date,
+    to_date: query.to_date,
+    limit: query.limit,
+  })
+  const response = await request(
+    `/api/v1/filings${search}`,
+    FilingsResponseSchema,
+  )
+  return response.items
+}
+
 export async function getScreener(query: ScreenerQuery = {}): Promise<ScreenerRow[]> {
   const search = buildQuery({
     change_min: query.change_min,

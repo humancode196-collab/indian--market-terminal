@@ -49,6 +49,7 @@ from app.db.models import (  # noqa: E402
     EodPrice,
     IndexConstituents,
     Instrument,
+    NewsFilings,
     Shareholding,
     StatementPeriods,
     SyncLedger,
@@ -186,6 +187,16 @@ class InstrumentRecord:
     isin: str | None
     sector: str | None
     segment: str | None
+
+
+@dataclass(frozen=True)
+class NewsFilingsRecord:
+    headline: str
+    content_type: str | None
+    link: str | None
+    source: str
+    published_date: date
+    category: str | None
 
 
 @dataclass(frozen=True)
@@ -1193,6 +1204,160 @@ def _instruments_checksum(records: list[InstrumentRecord]) -> str:
     return _dataset_checksum(b"instruments", payload)
 
 
+def normalize_news_filings(
+    raw_rows: Iterable[Mapping[str, Any]],
+) -> list[NewsFilingsRecord]:
+    """Parse NSE press releases and circulars into ``NewsFilingsRecord`` values.
+
+    Entries without a valid headline or published_date are skipped.
+    Duplicate (headline, published_date, source) tuples are deduped
+    (first valid occurrence wins).
+    """
+    records: dict[tuple[str, date | None, str], NewsFilingsRecord] = {}
+    for raw in raw_rows:
+        if not isinstance(raw, Mapping):
+            continue
+        headline = _clean_text(
+            _first_value(raw, ("headline", "title", "subject", "description"))
+        )
+        if not headline:
+            continue
+        published_date = _parse_nse_date(
+            _first_value(
+                raw,
+                ("publish_date", "published_date", "date", "release_date", "dt"),
+            )
+        )
+        if published_date is None:
+            continue
+        key = (
+            headline,
+            published_date,
+            str(raw.get("source") or "nse"),
+        )
+        if key in records:
+            continue
+        records[key] = NewsFilingsRecord(
+            headline=headline,
+            content_type=_clean_text(raw.get("content_type") or raw.get("type")),
+            link=_clean_text(
+                _first_value(raw, ("link", "url", "file", "attachment"))
+            ),
+            source=str(raw.get("source") or "nse"),
+            published_date=published_date,
+            category=_clean_text(
+                raw.get("category") or raw.get("dept_code") or raw.get("dept")
+            ),
+        )
+    return sorted(
+        records.values(),
+        key=lambda record: (record.published_date, record.headline),
+    )
+
+
+def _news_filings_checksum(records: list[NewsFilingsRecord]) -> str:
+    payload = json.dumps(
+        [
+            {
+                "headline": record.headline,
+                "content_type": record.content_type,
+                "link": record.link,
+                "source": record.source,
+                "published_date": (
+                    record.published_date.isoformat()
+                    if record.published_date
+                    else None
+                ),
+                "category": record.category,
+            }
+            for record in records
+        ],
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return _dataset_checksum(b"news_filings", payload)
+
+
+async def _replace_news_filings(
+    session: AsyncSession,
+    records: list[NewsFilingsRecord],
+) -> int:
+    """Replace news filings data in ``news_filings`` table.
+
+    Deletes all existing rows for each (headline, published_date, source)
+    combination, then inserts the new snapshot.
+    """
+    if not records:
+        return 0
+    keys = {
+        (r.headline, r.published_date, r.source) for r in records
+    }
+    for key in keys:
+        await session.execute(
+            delete(NewsFilings).where(
+                NewsFilings.headline == key[0],
+                NewsFilings.published_date == key[1],
+                NewsFilings.source == key[2],
+            )
+        )
+    session.add_all([NewsFilings(**asdict(record)) for record in records])
+    await session.flush()
+    return len(records)
+
+
+async def _commit_news_filings_run(
+    session: AsyncSession,
+    *,
+    force: bool,
+    run_at: datetime,
+    checksum: str,
+    total_rows: int,
+) -> tuple[dict[str, Any], list[str]]:
+    latest = await _latest_ledger_row(session, "news_filings")
+    if (
+        not force
+        and latest is not None
+        and latest.status in {"completed", "skipped"}
+        and latest.checksum == checksum
+    ):
+        entries = await _add_ledger_entry(
+            session,
+            run_type="news_filings",
+            run_at=run_at,
+            status="skipped",
+            checksum=checksum,
+            rows_affected=0,
+        )
+        await session.commit()
+        result = _base_result(
+            status="skipped",
+            run_type="news_filings",
+            checksum=checksum,
+            rows_affected=0,
+            ledger_entries=entries,
+            run_at=run_at,
+        )
+        return result, []
+    entries = await _add_ledger_entry(
+        session,
+        run_type="news_filings",
+        run_at=run_at,
+        status="completed",
+        checksum=checksum,
+        rows_affected=total_rows,
+    )
+    await session.commit()
+    result = _base_result(
+        status="completed",
+        run_type="news_filings",
+        checksum=checksum,
+        rows_affected=total_rows,
+        ledger_entries=entries,
+        run_at=run_at,
+    )
+    return result, []
+
+
 # ---------------------------------------------------------------------------
 # NSE client and fetching
 
@@ -1210,6 +1375,69 @@ def _open_nse_client(folder: Path) -> Any:
 
 def _is_unavailable_error(exc: Exception) -> bool:
     return any(cls.__name__ == "NSEFileUnavailableError" for cls in type(exc).__mro__)
+
+
+def _fetch_press_releases(
+    client: Any, from_date: date, to_date: date
+) -> list[Mapping[str, Any]]:
+    """Fetch NSE press releases for a date range."""
+    try:
+        raw = client.press_releases(from_date=from_date, to_date=to_date)
+    except Exception as exc:
+        raise EodSyncError(
+            f"failed to fetch NSE press releases: {exc}"
+        ) from exc
+    return _mapping_items(
+        raw.get("data") if isinstance(raw, Mapping) else raw,
+        "press releases",
+    )
+
+
+def _fetch_circulars(
+    client: Any, from_date: date, to_date: date, dept_code: str | None = None
+) -> list[Mapping[str, Any]]:
+    """Fetch NSE circulars for a date range."""
+    try:
+        raw = client.circulars(
+            subject=None,
+            dept_code=dept_code,
+            from_date=from_date,
+            to_date=to_date,
+        )
+    except Exception as exc:
+        raise EodSyncError(
+            f"failed to fetch NSE circulars: {exc}"
+        ) from exc
+    return _mapping_items(
+        raw.get("data") if isinstance(raw, Mapping) else raw,
+        "circulars",
+    )
+
+
+def _fetch_news_filings(
+    client: Any, from_date: date, to_date: date, dept_code: str | None = None
+) -> list[Mapping[str, Any]]:
+    """Fetch NSE press releases and circulars for a date range.
+
+    Combines both sources into a single list of raw rows tagged with
+    their origin so the normalizer can assign the correct ``source``.
+    """
+    records: list[Mapping[str, Any]] = []
+    try:
+        releases = _fetch_press_releases(client, from_date, to_date)
+    except EodSyncError:
+        releases = []
+    records.extend(
+        {**row, "source": "nse_press_release"} for row in releases
+    )
+    try:
+        circulars = _fetch_circulars(client, from_date, to_date, dept_code)
+    except EodSyncError:
+        circulars = []
+    records.extend(
+        {**row, "source": "nse_circular"} for row in circulars
+    )
+    return records
 
 
 def _fetch_eod_prices(
@@ -2424,6 +2652,123 @@ def run_load_instruments(
     return result
 
 
+def run_news_filings(  # noqa: PLR0913
+    *,
+    force: bool = False,
+    from_date: date | datetime | None = None,
+    to_date: date | datetime | None = None,
+    dept_code: str | None = None,
+    client: Any | None = None,
+    session_factory: SessionFactory | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Sync NSE press releases and circulars into ``news_filings`` table.
+
+    Fetches exchange-level news and circulars from NSE for the given date
+    window, deduplicates by (headline, published_date, source), and
+    idempotently upserts into ``news_filings`` with SHA-256 checksum
+    gating via the sync ledger.
+    """
+    local_now = _normalize_now(now)
+    _assert_off_hours(local_now)
+
+    if from_date is not None or to_date is not None:
+        end_date = _coerce_date(to_date, "to_date") if to_date else local_now.date()
+        start_date = (
+            _coerce_date(from_date, "from_date")
+            if from_date
+            else end_date - timedelta(days=7)
+        )
+        if start_date > end_date:
+            raise EodSyncError("from_date must be on or before to_date")
+    else:
+        end_date = local_now.date()
+        start_date = end_date - timedelta(days=7)
+
+    if session_factory is None:
+        _resolve_database_url()
+
+    run_at = local_now.astimezone(timezone.utc)
+
+    with tempfile.TemporaryDirectory(prefix="eod_sync_") as tmp:
+        folder = Path(tmp)
+
+        async def operation(
+            factory: SessionFactory,
+        ) -> tuple[dict[str, Any], list[str]]:
+            warnings: list[str] = []
+            if client is None:
+                with _open_nse_client(folder) as active_client:
+                    raw_rows = _fetch_news_filings(
+                        active_client, start_date, end_date, dept_code
+                    )
+            else:
+                raw_rows = _fetch_news_filings(
+                    client, start_date, end_date, dept_code
+                )
+
+            records = normalize_news_filings(raw_rows)
+            checksum = _news_filings_checksum(records)
+
+            async with factory() as session:
+                latest = await _latest_ledger_row(session, "news_filings")
+                if (
+                    not force
+                    and latest is not None
+                    and latest.status in {"completed", "skipped"}
+                    and latest.checksum == checksum
+                ):
+                    entries = await _add_ledger_entry(
+                        session,
+                        run_type="news_filings",
+                        run_at=run_at,
+                        status="skipped",
+                        checksum=checksum,
+                        rows_affected=0,
+                    )
+                    await session.commit()
+                    result = _base_result(
+                        status="skipped",
+                        run_type="news_filings",
+                        checksum=checksum,
+                        rows_affected=0,
+                        ledger_entries=entries,
+                        run_at=run_at,
+                    )
+                    return result, warnings
+
+                rows = await _replace_news_filings(session, records)
+                entries = await _add_ledger_entry(
+                    session,
+                    run_type="news_filings",
+                    run_at=run_at,
+                    status="completed",
+                    checksum=checksum,
+                    rows_affected=rows,
+                )
+                await session.commit()
+                result = _base_result(
+                    status="completed",
+                    run_type="news_filings",
+                    checksum=checksum,
+                    rows_affected=rows,
+                    ledger_entries=entries,
+                    run_at=run_at,
+                )
+                return result, warnings
+
+        result, warnings = asyncio.run(
+            _with_db(operation, session_factory)
+        )
+
+    result["from_date"] = start_date.isoformat()
+    result["to_date"] = end_date.isoformat()
+    result["source"] = SOURCE_NAME
+    if warnings:
+        result["warnings"] = warnings
+    return result
+
+
 def verify_ledger(
     *, session_factory: SessionFactory | None = None
 ) -> dict[str, Any]:
@@ -2465,6 +2810,7 @@ __all__ = [
     "FundamentalsPayload",
     "IndexConstituentRecord",
     "InstrumentRecord",
+    "NewsFilingsRecord",
     "ShareholdingRecord",
     "StatementPeriodRecord",
     "compute_config_checksum",
@@ -2472,6 +2818,7 @@ __all__ = [
     "normalize_corporate_actions",
     "normalize_index_constituents",
     "normalize_instruments",
+    "normalize_news_filings",
     "normalize_shareholding",
     "normalize_statement_periods",
     "parse_bhavcopy_csv",
@@ -2482,5 +2829,6 @@ __all__ = [
     "run_fundamentals",
     "run_index_constituents",
     "run_instruments",
+    "run_news_filings",
     "verify_ledger",
 ]
