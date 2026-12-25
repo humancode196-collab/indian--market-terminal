@@ -1,27 +1,38 @@
-# Backend core image — used to verify hash-locked wheels install on Linux.
-# TA-Lib is NOT added until a prebuilt wheel install is proven inside this image.
-FROM python:3.12-slim
+# Backend container for the live market data pipeline.
+# Build (from project root):
+#   docker build -t markets-backend -f backend/Dockerfile .
+# Run:
+#   docker run --rm --env-file .env markets-backend ingestor
+#   docker run --rm --env-file .env markets-backend processor
+#   docker run --rm --env-file .env markets-backend api
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+FROM python:3.12-slim
 
 WORKDIR /app
 
-COPY requirements.txt ./
-# Runtime-only section; --no-deps matches the repo's direct-pin hash-lock style.
-RUN sed '/^# Dev\/test/,$d' requirements.txt > /tmp/requirements-runtime.txt \
-    && python -m pip install --no-deps --require-hashes -r /tmp/requirements-runtime.txt
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
 
-COPY app ./app
-COPY migrations ./migrations
-COPY alembic.ini ./
-COPY scripts ./scripts
+# System deps
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc \
+        libpq-dev \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --uid 10001 appuser \
-    && chown -R appuser:appuser /app
-USER appuser
+# Core Python deps (EOD/research deps stay out of core image)
+COPY backend/pyproject.toml backend/requirements.txt ./
+RUN pip install --upgrade pip && \
+    pip install -r requirements.txt && \
+    pip install uvicorn fastapi httpx redis[hiredis] sqlalchemy[asyncio] psycopg[binary,pool] aiosqlite alembic
 
-EXPOSE 8000
-CMD ["python", "-m", "uvicorn", "app.api.main:app", "--host", "127.0.0.1", "--port", "8000"]
+# Application code
+COPY backend/app ./app
+COPY backend/migrations ./migrations
+COPY backend/alembic.ini ./alembic.ini
+COPY backend/scripts/live ./scripts/live
+
+# Default entrypoint; overridden per service in docker-compose
+ENTRYPOINT ["python", "-m"]
+CMD ["scripts.live.ingestor"]

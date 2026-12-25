@@ -33,6 +33,24 @@ services:
       retries: 30
     restart: unless-stopped
 
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    container_name: markets_backend
+    env_file:
+      - ../../.env
+    environment:
+      - LIVE_PROCESS=ingestor
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
 volumes:
   timescaledb_data:
   redis_data:
