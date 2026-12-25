@@ -3,7 +3,7 @@
 Runs only outside live market hours (or with an explicit backfill date) and
 writes only to live storage tables: ``eod_prices``, ``corporate_actions``,
 ``statement_periods``, ``shareholding``, ``announcements``,
-``index_constituents`` and ``sync_ledger``.
+``index_constituents``, ``instruments`` and ``sync_ledger``.
 Never touches ``md:ticks``, ``snap:*`` or ``candles_1m``.
 """
 
@@ -175,6 +175,17 @@ class IndexConstituentRecord:
     added_at: date | None
     removed_at: date | None
     snapshot_date: date
+
+
+@dataclass(frozen=True)
+class InstrumentRecord:
+    instrument_id: str
+    exchange: str
+    symbol: str
+    name: str | None
+    isin: str | None
+    sector: str | None
+    segment: str | None
 
 
 @dataclass(frozen=True)
@@ -1002,6 +1013,41 @@ def normalize_index_constituents(
     )
 
 
+def normalize_instruments(
+    raw_rows: Iterable[Mapping[str, Any]],
+) -> list[InstrumentRecord]:
+    """Parse NSE instrument-master rows into ``InstrumentRecord`` values.
+
+    Entries without a valid symbol or instrument ID are skipped. Duplicate
+    symbols are deduped (first valid occurrence wins).
+    """
+    records: dict[str, InstrumentRecord] = {}
+    for raw in raw_rows:
+        if not isinstance(raw, Mapping):
+            continue
+        symbol = str(raw.get("symbol") or "").strip().upper()
+        if not symbol or not _SYMBOL_RE.fullmatch(symbol):
+            continue
+        instrument_id = f"NSE:{symbol}"
+        if instrument_id in records:
+            continue
+        records[instrument_id] = InstrumentRecord(
+            instrument_id=instrument_id,
+            exchange="NSE",
+            symbol=symbol,
+            name=_clean_text(
+                raw.get("companyName") or raw.get("name") or raw.get("desc")
+            ),
+            isin=_clean_text(raw.get("isin") or raw.get("isin_no")),
+            sector=_clean_text(raw.get("sector") or raw.get("smIndustry")),
+            segment=str(raw.get("segment") or raw.get("marketType") or "EQ"),
+        )
+    return sorted(
+        records.values(),
+        key=lambda record: (record.instrument_id,),
+    )
+
+
 def _fetch_index_constituents(
     client: Any, index_name: str
 ) -> list[Mapping[str, Any]]:
@@ -1027,6 +1073,89 @@ def _fetch_all_index_constituents(
     return result
 
 
+def _fetch_instrument_master(
+    client: Any,
+) -> list[Mapping[str, Any]]:
+    """Fetch NSE instrument master from multiple endpoints.
+
+    Collects symbols from equity indices, F&O underlying, ETFs, SME, and SGB
+    endpoints, then enriches each symbol with meta info (ISIN, sector, segment)
+    via ``equity_meta_info``.
+    """
+    symbols: set[str] = set()
+
+    for index_name in ("NIFTY 50", "NIFTY BANK", "NIFTY MIDCAP 100"):
+        _collect_index_symbols(client, index_name, symbols)
+    _collect_fno_underlying(client, symbols)
+    _collect_list_endpoint(client, "list_etf", "etf", symbols)
+    _collect_list_endpoint(client, "list_sme", "sme", symbols)
+    _collect_list_endpoint(client, "list_sgb", "sgb", symbols)
+
+    enriched: list[Mapping[str, Any]] = []
+    for symbol in sorted(symbols):
+        try:
+            meta = client.equity_meta_info(symbol)
+            if isinstance(meta, Mapping):
+                enriched.append(meta)
+        except Exception:
+            enriched.append({"symbol": symbol})
+
+    return enriched
+
+
+def _collect_index_symbols(
+    client: Any, index_name: str, symbols: set[str]
+) -> None:
+    try:
+        raw = client.list_equity_stocks_by_index(index=index_name)
+        rows = _mapping_items(raw.get("data"), f"index constituents for {index_name}")
+        for row in rows:
+            symbol = str(row.get("symbol") or "").strip().upper()
+            if symbol and _SYMBOL_RE.fullmatch(symbol):
+                symbols.add(symbol)
+    except EodSyncError:
+        pass
+
+
+def _collect_fno_underlying(client: Any, symbols: set[str]) -> None:
+    try:
+        raw = client.fetch_fno_underlying()
+        rows = _mapping_items(raw, "fno underlying")
+        for row in rows:
+            symbol = str(row.get("symbol") or "").strip().upper()
+            if symbol and _SYMBOL_RE.fullmatch(symbol):
+                symbols.add(symbol)
+        if isinstance(raw, Mapping):
+            data = raw.get("data", [])
+            if isinstance(data, list):
+                for row in data:
+                    if isinstance(row, Mapping):
+                        symbol = str(row.get("symbol") or "").strip().upper()
+                        if symbol and _SYMBOL_RE.fullmatch(symbol):
+                            symbols.add(symbol)
+    except EodSyncError:
+        pass
+
+
+def _collect_list_endpoint(
+    client: Any, method_name: str, label: str, symbols: set[str]
+) -> None:
+    try:
+        method = getattr(client, method_name)
+        raw = method()
+        rows = (
+            _mapping_items(raw.get("data"), label)
+            if isinstance(raw, Mapping)
+            else []
+        )
+        for row in rows:
+            symbol = str(row.get("symbol") or "").strip().upper()
+            if symbol and _SYMBOL_RE.fullmatch(symbol):
+                symbols.add(symbol)
+    except EodSyncError:
+        pass
+
+
 def _index_constituents_checksum(records: list[IndexConstituentRecord]) -> str:
     payload = json.dumps(
         [
@@ -1042,6 +1171,26 @@ def _index_constituents_checksum(records: list[IndexConstituentRecord]) -> str:
         separators=(",", ":"),
     ).encode("utf-8")
     return _dataset_checksum(b"index_constituents", payload)
+
+
+def _instruments_checksum(records: list[InstrumentRecord]) -> str:
+    payload = json.dumps(
+        [
+            {
+                "instrument_id": record.instrument_id,
+                "exchange": record.exchange,
+                "symbol": record.symbol,
+                "name": record.name,
+                "isin": record.isin,
+                "sector": record.sector,
+                "segment": record.segment,
+            }
+            for record in records
+        ],
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return _dataset_checksum(b"instruments", payload)
 
 
 # ---------------------------------------------------------------------------
@@ -2102,6 +2251,179 @@ def run_index_constituents(  # noqa: PLR0913
     return result
 
 
+async def _replace_instruments(
+    session: AsyncSession,
+    records: list[InstrumentRecord],
+) -> int:
+    """Replace instrument master data in ``instruments`` table.
+
+    Deletes all existing instruments, then inserts the new snapshot so
+    removed instruments are not left behind.
+    """
+    await session.execute(delete(Instrument))
+    if not records:
+        return 0
+    session.add_all([Instrument(**asdict(record)) for record in records])
+    await session.flush()
+    return len(records)
+
+
+async def _commit_instruments_run(
+    session: AsyncSession,
+    *,
+    force: bool,
+    run_at: datetime,
+    checksum: str,
+    total_rows: int,
+) -> tuple[dict[str, Any], list[str]]:
+    latest = await _latest_ledger_row(session, "instruments")
+    if (
+        not force
+        and latest is not None
+        and latest.status in {"completed", "skipped"}
+        and latest.checksum == checksum
+    ):
+        entries = await _add_ledger_entry(
+            session,
+            run_type="instruments",
+            run_at=run_at,
+            status="skipped",
+            checksum=checksum,
+            rows_affected=0,
+        )
+        await session.commit()
+        result = _base_result(
+            status="skipped",
+            run_type="instruments",
+            checksum=checksum,
+            rows_affected=0,
+            ledger_entries=entries,
+            run_at=run_at,
+        )
+        return result, []
+    entries = await _add_ledger_entry(
+        session,
+        run_type="instruments",
+        run_at=run_at,
+        status="completed",
+        checksum=checksum,
+        rows_affected=total_rows,
+    )
+    await session.commit()
+    result = _base_result(
+        status="completed",
+        run_type="instruments",
+        checksum=checksum,
+        rows_affected=total_rows,
+        ledger_entries=entries,
+        run_at=run_at,
+    )
+    return result, []
+
+
+def run_load_instruments(
+    *,
+    force: bool = False,
+    indices: list[str] | None = None,
+    client: Any | None = None,
+    session_factory: SessionFactory | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Sync NSE instrument master into ``instruments`` and ``provider_instruments``.
+
+    Fetches instrument lists from multiple NSE endpoints (equity indices,
+    F&O underlying, ETFs, SME, SGB), enriches each symbol with meta info
+    (ISIN, sector, segment) via ``equity_meta_info``, and upserts into the
+    instrument master tables.
+
+    Defaults to ``["NIFTY 50", "NIFTY BANK", "NIFTY MIDCAP 100]`` indices.
+    """
+    local_now = _normalize_now(now)
+    _assert_off_hours(local_now)
+    if indices is None:
+        indices = ["NIFTY 50", "NIFTY BANK", "NIFTY MIDCAP 100"]
+    indices = sorted({index.strip() for index in indices if index.strip()})
+    if not indices:
+        raise EodSyncError("at least one index name is required")
+    if session_factory is None:
+        _resolve_database_url()
+
+    run_at = local_now.astimezone(timezone.utc)
+
+    with tempfile.TemporaryDirectory(prefix="eod_sync_") as tmp:
+        folder = Path(tmp)
+
+        async def operation(
+            factory: SessionFactory,
+        ) -> tuple[dict[str, Any], list[str]]:
+            warnings: list[str] = []
+            if client is None:
+                with _open_nse_client(folder) as active_client:
+                    raw_rows = _fetch_instrument_master(active_client)
+            else:
+                raw_rows = _fetch_instrument_master(client)
+
+            records = normalize_instruments(raw_rows)
+            checksum = _instruments_checksum(records)
+
+            async with factory() as session:
+                latest = await _latest_ledger_row(session, "instruments")
+                if (
+                    not force
+                    and latest is not None
+                    and latest.status in {"completed", "skipped"}
+                    and latest.checksum == checksum
+                ):
+                    entries = await _add_ledger_entry(
+                        session,
+                        run_type="instruments",
+                        run_at=run_at,
+                        status="skipped",
+                        checksum=checksum,
+                        rows_affected=0,
+                    )
+                    await session.commit()
+                    result = _base_result(
+                        status="skipped",
+                        run_type="instruments",
+                        checksum=checksum,
+                        rows_affected=0,
+                        ledger_entries=entries,
+                        run_at=run_at,
+                    )
+                    return result, warnings
+
+                rows = await _replace_instruments(session, records)
+                entries = await _add_ledger_entry(
+                    session,
+                    run_type="instruments",
+                    run_at=run_at,
+                    status="completed",
+                    checksum=checksum,
+                    rows_affected=rows,
+                )
+                await session.commit()
+                result = _base_result(
+                    status="completed",
+                    run_type="instruments",
+                    checksum=checksum,
+                    rows_affected=rows,
+                    ledger_entries=entries,
+                    run_at=run_at,
+                )
+                return result, warnings
+
+        result, warnings = asyncio.run(
+            _with_db(operation, session_factory)
+        )
+
+    result["source"] = SOURCE_NAME
+    result["indices"] = indices
+    if warnings:
+        result["warnings"] = warnings
+    return result
+
+
 def verify_ledger(
     *, session_factory: SessionFactory | None = None
 ) -> dict[str, Any]:
@@ -2142,12 +2464,14 @@ __all__ = [
     "EodSyncError",
     "FundamentalsPayload",
     "IndexConstituentRecord",
+    "InstrumentRecord",
     "ShareholdingRecord",
     "StatementPeriodRecord",
     "compute_config_checksum",
     "normalize_announcements",
     "normalize_corporate_actions",
     "normalize_index_constituents",
+    "normalize_instruments",
     "normalize_shareholding",
     "normalize_statement_periods",
     "parse_bhavcopy_csv",
@@ -2157,5 +2481,6 @@ __all__ = [
     "run_eod_prices",
     "run_fundamentals",
     "run_index_constituents",
+    "run_instruments",
     "verify_ledger",
 ]

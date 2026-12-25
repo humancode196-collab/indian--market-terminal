@@ -17,6 +17,7 @@ class Instrument(Base):
     name: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     isin: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     sector: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    segment: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     active: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()
     )

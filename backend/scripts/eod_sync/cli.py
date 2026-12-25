@@ -10,6 +10,7 @@ Commands:
     run-ca                  : Sync NSE splits, bonuses, and dividends
     run-fundamentals        : Sync NSE results, shareholding, announcements
     run-indices             : Sync NSE index constituent snapshots
+    run-instruments         : Sync NSE instrument master (token -> symbol map)
     checksum                : Compute and display config fingerprint
 """
 
@@ -19,6 +20,7 @@ import argparse
 import sys
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 if str(BACKEND_ROOT) not in sys.path:
@@ -32,6 +34,7 @@ from scripts.eod_sync import (  # noqa: E402
     run_eod_prices,
     run_fundamentals,
     run_index_constituents,
+    run_load_instruments,
     verify_ledger,
 )
 
@@ -81,66 +84,94 @@ def _print_run_result(result: dict[str, object]) -> None:
             print(f"Warning: {warning}")
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Off-hours NSE EOD sync")
-    sub = parser.add_subparsers(dest="command")
-
-    sub.add_parser("check", help="Verify DB ledger integrity")
-
-    p_run_eod = sub.add_parser("run-eod", help="Sync official NSE daily bars")
-    _add_force(p_run_eod)
-    p_run_eod.add_argument(
+def _add_run_eod_parser(sub: Any) -> None:
+    p = sub.add_parser("run-eod", help="Sync official NSE daily bars")
+    _add_force(p)
+    p.add_argument(
         "--date",
         dest="trade_date",
         type=_iso_date,
         help="Explicit backfill date (YYYY-MM-DD); still requires off-hours execution",
     )
 
-    p_run_ca = sub.add_parser("run-ca", help="Sync NSE corporate actions")
-    _add_force(p_run_ca)
-    p_run_ca.add_argument(
+
+def _add_run_ca_parser(sub: Any) -> None:
+    p = sub.add_parser("run-ca", help="Sync NSE corporate actions")
+    _add_force(p)
+    p.add_argument(
         "--from-date",
         type=_iso_date,
         help="Explicit backfill window start (YYYY-MM-DD)",
     )
-    p_run_ca.add_argument(
+    p.add_argument(
         "--to-date",
         type=_iso_date,
         help="Explicit backfill window end (YYYY-MM-DD)",
     )
 
-    p_run_fund = sub.add_parser(
+
+def _add_run_fundamentals_parser(sub: Any) -> None:
+    p = sub.add_parser(
         "run-fundamentals",
         help="Sync NSE results, shareholding, and announcements",
     )
-    _add_force(p_run_fund)
-    p_run_fund.add_argument(
+    _add_force(p)
+    p.add_argument(
         "--from-date",
         type=_iso_date,
         help="Announcement window start (YYYY-MM-DD)",
     )
-    p_run_fund.add_argument(
+    p.add_argument(
         "--to-date",
         type=_iso_date,
         help="Announcement window end (YYYY-MM-DD)",
     )
 
-    p_run_indices = sub.add_parser(
+
+def _add_run_indices_parser(sub: Any) -> None:
+    p = sub.add_parser(
         "run-indices",
         help="Sync NSE index constituent snapshots",
     )
-    _add_force(p_run_indices)
-    p_run_indices.add_argument(
+    _add_force(p)
+    p.add_argument(
         "--indices",
         type=lambda value: [item.strip() for item in value.split(",")],
         default=["NIFTY 50"],
         help="Comma-separated index names (default: NIFTY 50)",
     )
-    p_run_indices.add_argument(
+    p.add_argument(
         "--snapshot-date",
         type=_iso_date,
         help="Snapshot date (YYYY-MM-DD); defaults to latest closed trading date",
     )
+
+
+def _add_run_instruments_parser(sub: Any) -> None:
+    p = sub.add_parser(
+        "run-instruments",
+        help="Sync NSE instrument master (token -> symbol map)",
+    )
+    _add_force(p)
+    p.add_argument(
+        "--indices",
+        type=lambda value: [item.strip() for item in value.split(",")],
+        default=["NIFTY 50", "NIFTY BANK", "NIFTY MIDCAP 100"],
+        help="Comma-separated index names for equity seed",
+    )
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Off-hours NSE EOD sync")
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("check", help="Verify DB ledger integrity")
+
+    _add_run_eod_parser(sub)
+    _add_run_ca_parser(sub)
+    _add_run_fundamentals_parser(sub)
+    _add_run_indices_parser(sub)
+    _add_run_instruments_parser(sub)
 
     sub.add_parser("checksum", help="Compute and display config fingerprint")
 
@@ -183,6 +214,13 @@ def main(argv: list[str] | None = None) -> None:
                 force=args.force,
                 indices=args.indices,
                 snapshot_date=args.snapshot_date,
+            )
+            _print_run_result(result)
+
+        elif args.command == "run-instruments":
+            result = run_load_instruments(
+                force=args.force,
+                indices=args.indices,
             )
             _print_run_result(result)
 
