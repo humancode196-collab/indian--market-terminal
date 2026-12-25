@@ -884,7 +884,7 @@ def test_normalize_index_constituents_filters_index_header_and_unknown() -> None
     assert symbols == {"RELIANCE", "TCS", "INFY"}
     for record in records:
         assert record.snapshot_date == date(2026, 12, 24)
-        assert record.added_at == "2026-12-24"
+        assert record.added_at == date(2026, 12, 24)
         assert record.removed_at is None
         assert record.is_constituent is True
     nifty50 = [r for r in records if r.index_name == "NIFTY 50"]
@@ -1653,7 +1653,7 @@ def test_index_constituents_job_replaces_snapshot_and_is_idempotent(
     assert [row["constituent_symbol"] for row in nifty50] == ["INFY", "RELIANCE", "TCS"]
     assert all(row["is_constituent"] for row in nifty50)
     assert all(row["snapshot_date"] == date(2026, 12, 24) for row in nifty50)
-    assert all(row["added_at"] == "2026-12-24" for row in nifty50)
+    assert all(row["added_at"] == date(2026, 12, 24) for row in nifty50)
     assert all(row["removed_at"] is None for row in nifty50)
     assert state["ledger"][0]["run_type"] == "index_constituents"
     assert state["ledger"][0]["status"] == "completed"

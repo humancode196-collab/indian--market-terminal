@@ -172,8 +172,8 @@ class IndexConstituentRecord:
     index_name: str
     constituent_symbol: str
     is_constituent: bool
-    added_at: str | None
-    removed_at: str | None
+    added_at: date | None
+    removed_at: date | None
     snapshot_date: date
 
 
@@ -992,7 +992,7 @@ def normalize_index_constituents(
             index_name=index_name,
             constituent_symbol=symbol,
             is_constituent=True,
-            added_at=snapshot_date.isoformat(),
+            added_at=snapshot_date,
             removed_at=None,
             snapshot_date=snapshot_date,
         )

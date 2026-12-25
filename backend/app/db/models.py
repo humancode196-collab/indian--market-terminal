@@ -175,8 +175,8 @@ class IndexConstituents(Base):
     is_constituent: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()
     )
-    added_at: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
-    removed_at: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    added_at: Mapped[dt.date | None] = mapped_column(sa.Date, nullable=True)
+    removed_at: Mapped[dt.date | None] = mapped_column(sa.Date, nullable=True)
     snapshot_date: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
 
     __table_args__ = (
